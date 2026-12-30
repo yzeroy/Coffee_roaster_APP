@@ -359,7 +359,7 @@ class PortentaSimulatorTest {
     fun zaseknutyBuben() {
         val h = running()
         h.send("sim_vfd") { put("vfd", 0); put("fault", "jam") }
-        assertTrue(h.runUntil(20.0) { it.state == RoasterState.HALTED })
+        assertTrue(h.runUntil(30.0) { it.state == RoasterState.HALTED })
         h.run(1.0)
         val s = h.status()
         assertEquals(15, s.fault.code)
@@ -369,7 +369,7 @@ class PortentaSimulatorTest {
         assertEquals(20.0, s.vfd[1].cmd ?: -1.0, 0.0)
         assertEquals(0.0, s.vfd[2].cmd ?: -1.0, 0.0)
         assertEquals(100.0, s.vfd[3].cmd ?: -1.0, 0.0)
-        assertEquals("out_of_range", h.send("sim_vfd") { put("vfd", 1); put("fault", "jam") }.str("err"))
+
     }
 
     @Test
@@ -408,5 +408,31 @@ class PortentaSimulatorTest {
         val s = h.status()
         assertEquals("manual", s.ctrl.mode)
         assertEquals(45.0, s.burner.gas ?: 0.0, 0.01)
+    }
+
+    @Test
+    fun chybaMenicBubnuJeKod15() {
+        val h = running()
+        h.send("sim_vfd") { put("vfd", 0); put("fault", "err"); put("code", 7) }
+        assertTrue(h.runUntil(5.0) { it.state == RoasterState.HALTED })
+        assertEquals(15, h.status().fault.code)
+    }
+
+    @Test
+    fun priVypnutemPlynuReigniteNejde() {
+        val h = running()
+        h.send("gas_set") { put("pct", 0) }
+        h.run(1.0)
+        assertEquals("bad_state", h.send("reignite").str("err"))
+        // znovu 0 = beze změny
+        assertTrue(h.send("gas_set") { put("pct", 0) }.bool("ok") == true)
+        // zapalování po vypnutí plynu jde přerušit nulou
+        h.send("gas_set") { put("pct", 50) }
+        h.run(0.5)
+        assertTrue(h.send("gas_set") { put("pct", 0) }.bool("ok") == true)
+        h.run(20.0)
+        val s = h.status()
+        assertEquals(RoasterState.RUNNING, s.state)
+        assertFalse(s.burner.power)
     }
 }

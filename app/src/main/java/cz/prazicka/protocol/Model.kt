@@ -262,7 +262,7 @@ object Texts {
         11 -> "Buben nebo odtah se před zapálením nerozjel"
         12 -> "Plamen nenaskočil"
         14 -> "Měnič nezastavil"
-        15 -> "Buben se zasekl"
+        15 -> "Buben se zasekl nebo měnič bubnu hlásí chybu"
         else -> "Neznámá chyba (kód $code)"
     }
 

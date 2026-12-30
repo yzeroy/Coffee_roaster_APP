@@ -88,7 +88,8 @@ fun RoastScreen(vm: AppViewModel, go: (Screen) -> Unit) {
         val low = maxHeight < 620.dp
         val gap = if (compact || low) 8.dp else 12.dp
         val valuesW = (maxWidth * 0.22f).coerceIn(190.dp, 290.dp)
-        val bottomH = (maxHeight * 0.34f).coerceIn(196.dp, 260.dp)
+        // Lenovo Idea Tab Pro (TB373FU, 12,7", 2944 × 1840): na výšku má kolem 850 dp – táhla dostanou víc místa
+        val bottomH = (maxHeight * 0.34f).coerceIn(196.dp, if (maxHeight > 760.dp) 300.dp else 260.dp)
         Column(Modifier.fillMaxSize().padding(if (compact) 10.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(gap)) {
             Header(vm, s, link, record != null, preheat, compact, manualCooling, clock)
 
@@ -348,7 +349,8 @@ private fun ValuesPanel(vm: AppViewModel, s: Status?, modifier: Modifier) {
                 fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
             )
         }
-        SecondaryButton("Znovu zapálit", { vm.reignite() }, Modifier.fillMaxWidth(), enabled = s?.state == RoasterState.RUNNING, height = 40.dp)
+        // API 8.2: při vypnutém plynu reignite nejde – plyn se zapne táhlem
+        SecondaryButton("Znovu zapálit", { vm.reignite() }, Modifier.fillMaxWidth(), enabled = s?.state == RoasterState.RUNNING && s.burner.power, height = 40.dp)
     }
 }
 

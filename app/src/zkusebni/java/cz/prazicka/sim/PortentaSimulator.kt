@@ -52,6 +52,10 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
         const val IGNITION_GAS = 100.0
         const val IGNITION_PULSE_S = 5.0
         const val IGNITION_AFTER_GAS = 70.0
+        /** Hlídání zaseknutého bubnu (API 8.7 `diag.config.jam_*`). */
+        const val JAM_DETECT_S = 5.0
+        const val JAM_SETTLE_S = 15.0
+        const val JAM_FREQ_RATIO = 0.5
         /** Simulace detekce plamene: plamen „potvrzen“ po této době skutečného hoření. */
         const val FLAME_DETECT_S = 3.0
         const val SP_DEFAULT = 200.0
@@ -198,8 +202,10 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
     private var gasBeforeReignite = 0.0
     /** Zapálení po vypnutí plynu (API 15.2): režim, do kterého se po potvrzení plamene přejde. */
     private var relightMode: String? = null
-    /** Jak dlouho se zaseknutý buben netočí, i když má (s) – API 15.3. */
+    /** Jak dlouho je frekvence bubnu pod mezí (s) – API 10.2, kód 15. */
     private var drumStuckS = 0.0
+    private var lastDrumCmd = 0.0
+    private var drumCmdChangedMs = 0L
     private var dirty = true
 
     init {
@@ -381,6 +387,7 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
         if (flame == 1) flame = 0
         interlock = 0
         reigniting = false
+        relightMode = null
         ignStep = ""
         dirty = true
     }
@@ -473,13 +480,23 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
         }
     }
 
-    /** API 15.3: buben má běžet, ale netočí se → po 3 s chyba 15 a chlazení bez míchání. */
+    /**
+     * API 10.2, kód 15: v READY, IGNITION_* a RUNNING s nenulovým příkazem bubnu – měnič bubnu hlásí chybový kód,
+     * nebo jeho frekvence je déle než [JAM_DETECT_S] pod [JAM_FREQ_RATIO] požadované (počítá se až
+     * [JAM_SETTLE_S] po změně příkazu). Reakce: plyn 0, buben STOP, odtah 20 %, chlazení 100 %, míchač stojí.
+     */
     private fun checkDrumJam(dt: Double) {
-        val stuck = vfdFault[0] == "jam" && powered && vfdCmd[0] > 0.0 && vfdHz[0] < 1.0
-        drumStuckS = if (stuck) drumStuckS + dt else 0.0
-        if (drumStuckS >= 3.0 && state != "HALTED") {
+        if (vfdCmd[0] != lastDrumCmd) { lastDrumCmd = vfdCmd[0]; drumCmdChangedMs = simMs }
+        val watched = (state == "READY" || state in HEATING) && powered && vfdCmd[0] > 0.0
+        val errCode = watched && vfdFault[0] == "err"
+        val settled = simMs - drumCmdChangedMs >= (JAM_SETTLE_S * 1000).toLong()
+        val slow = watched && settled && vfdResponds(0) && vfdHz[0] < JAM_FREQ_RATIO * pctToHz(vfdCmd[0])
+        drumStuckS = if (slow) drumStuckS + dt else 0.0
+        if (errCode || drumStuckS >= JAM_DETECT_S) {
             drumStuckS = 0.0
-            halt(15, "buben zaseknuty", 0) { vfdCmd[0] = 0.0; vfdCmd[1] = 20.0; vfdCmd[2] = 0.0; vfdCmd[3] = 100.0 }
+            halt(15, if (errCode) "menic bubnu hlasi chybu" else "buben zaseknuty", 0) {
+                vfdCmd[0] = 0.0; vfdCmd[1] = 20.0; vfdCmd[2] = 0.0; vfdCmd[3] = 100.0
+            }
         }
     }
 
@@ -621,6 +638,17 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
         val elapsed = ignStepTime()
         val window = if (reigniting) 30.0 else 15.0
         when (ignStep) {
+            "interlock" -> {
+                val ok = vfdResponds(0) && vfdPct(0) >= 9.0 && vfdResponds(1) && vfdPct(1) >= 9.0
+                if (ok) { power = true; ignStep = "power"; ignStepStart = simMs; dirty = true }
+                else if (elapsed >= 10.0) {
+                    val bad = if (!(vfdResponds(0) && vfdPct(0) >= 9.0)) 0 else 1
+                    halt(11, "${if (bad == 0) "buben" else "odtah"} se pred zapalenim nerozjel", bad) {
+                        vfdCmd[bad] = 0.0
+                        vfdCmd[1 - bad] = 100.0
+                    }
+                }
+            }
             "power" -> if (elapsed >= 1.0) {
                 // API 1.5: plyn ignition_gas_pct, DO_05 jen po dobu pulzu
                 gas = IGNITION_GAS
@@ -1156,9 +1184,27 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
         requireState(state == "RUNNING", "gas_set jen ve stavu RUNNING")
         val pct = num(o, "pct", 0.0, 100.0)!!
         if (pct > 0 && pct < 10) throw CmdError("out_of_range", "plyn 0 nebo 10–100 %", "pct")
+        if (ignStep.isNotEmpty()) {
+            // API 8.2: během zapalování se mění jen plyn po zapálení; 0 přeruší zapalování po vypnutí plynu
+            if (pct == 0.0) {
+                requireState(relightMode != null, "probiha zapalovani")
+                relightMode = null
+                burnerOff()
+                flame = 0
+                event("info", "heat", "zapalovani preruseno, plyn vypnut")
+            } else {
+                gasBeforeReignite = r1(pct)
+                if (relightMode != null) relightMode = "manual"
+                if (mode != "manual") event("info", "mode", "rucni rezim (zasah obsluhy)") { put("mode", "manual"); put("reason", "override") }
+                mode = "manual"
+            }
+            if (recipeRunning()) overrideGas = true
+            dirty = true
+            return
+        }
         if (pct == 0.0) {
-            // API 15.2: vypnout plyn, pražení běží dál
-            requireState(ignStep.isEmpty(), "probiha zapalovani")
+            // API 8.2 (gas_off): vypnout plyn, pražení běží dál; znovu 0 = beze změny
+            if (!power) return
             burnerOff()
             flame = 0
             if (mode != "manual") event("info", "mode", "rucni rezim (plyn vypnut)") { put("mode", "manual"); put("reason", "override") }
@@ -1186,14 +1232,15 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
         ignAttempt = 1
         gasBeforeReignite = targetGas
         mode = "manual"
-        power = true
         event("info", "ignition", "zapaleni po vypnuti plynu, pokus 1/2") { put("attempt", 1); put("of", 2) }
-        ignStep = "power"; ignStepStart = simMs
+        // API 8.2: nejdřív kontrola bubnu a odtahu (aspoň 9 % do 10 s), pak studené zapálení
+        ignStep = "interlock"; ignStepStart = simMs
         dirty = true
     }
 
     private fun cmdReignite() {
         requireState(state == "RUNNING", "reignite jen ve stavu RUNNING")
+        requireState(power, "plyn je vypnuty – zapni ho gas_set")
         requireState(ignStep.isEmpty(), "zapalovani uz probiha")
         reigniting = true
         ignAttempt = 1
@@ -1386,7 +1433,6 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
         val i = int(o, "vfd", 0, 3)
         val f = o.str("fault") ?: throw CmdError("missing", "chybi fault", "fault")
         if (f !in setOf("nostop", "offline", "err", "ok", "jam")) throw CmdError("out_of_range", "neznama porucha", "fault")
-        if (f == "jam" && i != 0) throw CmdError("out_of_range", "zaseknout jde jen buben", "fault")
         vfdFault[i] = f
         vfdErrCode[i] = if (f == "err") int(o, "code", 1, 255) else 0
         event("info", "sim", "sim: menic ${VFD_NAMES[i]} $f") { put("what", "vfd") }
