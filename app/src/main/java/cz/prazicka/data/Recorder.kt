@@ -17,7 +17,7 @@ import kotlin.math.abs
  * Výpadek spojení = mezera v záznamu.
  */
 /** Značky, které „Smazat značku“ nemaže (mají řídicí význam nebo je zapsala Portenta). */
-private val fixedMarks = setOf("charge", "drop", "preheat", "preheat_hold", "charge_ready")
+private val fixedMarks = setOf("charge", "drop", "preheat", "preheat_hold", "charge_ready", "tp", "maillard", "maillard_end")
 
 class Recorder(private val appVersion: String, private val onFinished: (RoastRecord) -> Unit, private val onCheckpoint: (RoastRecord) -> Unit) {
     private val _current = MutableStateFlow<RoastRecord?>(null)
@@ -45,6 +45,10 @@ class Recorder(private val appVersion: String, private val onFinished: (RoastRec
     var nextManualChoice: Boolean? = null
     var fw: String = ""
     private var wasHeating = false
+
+    /** Teploty pro automatické značky Maillardovy fáze (Nastavení). */
+    var maillardStart = 145.0
+    var maillardEnd = 165.0
 
     /** Ruční pražení: po vysypání běží chlazení řízené aplikací – záznam pokračuje, dokud se neukončí. */
     private val _manualCooling = MutableStateFlow(false)
@@ -88,6 +92,7 @@ class Recorder(private val appVersion: String, private val onFinished: (RoastRec
         }
 
         lastStatus = s
+        applyAutoMarksLive()
         val rec = _current.value
         val recipeActive = s.roast?.running == true
         val heatingStarted = s.state.heating && !wasHeating
@@ -121,6 +126,7 @@ class Recorder(private val appVersion: String, private val onFinished: (RoastRec
                 _manualCooling.value -> false
                 else -> true
             }
+            if (!end) applyAutoMarksRecord()
             if (end) finish()
             else if (System.currentTimeMillis() - lastCheckpoint > 30_000) {
                 lastCheckpoint = System.currentTimeMillis()
@@ -215,6 +221,45 @@ class Recorder(private val appVersion: String, private val onFinished: (RoastRec
         val r = _current.value ?: return
         startMs = s.ms
         _current.value = r.copy(samples = listOf(sampleOf(s, 0.0)), marks = emptyList(), gaps = 0)
+    }
+
+    /** Automatické značky (obrat, Maillard) v živém grafu. */
+    private fun applyAutoMarksLive() {
+        val add = RoastAnalysis.autoMarks(_live.value, _liveMarks.value, maillardStart, maillardEnd)
+        if (add.isNotEmpty()) _liveMarks.value = (_liveMarks.value + add).sortedBy { it.t }
+    }
+
+    /** Automatické značky v záznamu. */
+    private fun applyAutoMarksRecord() {
+        val r = _current.value ?: return
+        val add = RoastAnalysis.autoMarks(r.samples, r.marks, maillardStart, maillardEnd)
+        if (add.isNotEmpty()) _current.value = r.copy(marks = (r.marks + add).sortedBy { it.t })
+    }
+
+    /**
+     * Posune značku o [delta] sekund (klepnutí na značku v grafu). [m] je značka tak, jak je v grafu –
+     * ze záznamu, když běží, jinak z živého grafu. Posune se v obou. Portenta se nemění.
+     */
+    fun shiftMark(m: Mark, delta: Double): Boolean {
+        val r = _current.value
+        val offset = if (r != null && liveStartMs >= 0) (startMs - liveStartMs) / 1000.0 else 0.0
+        var changed = false
+        if (r != null) {
+            RoastAnalysis.find(r.marks, m)?.let { old ->
+                val t = (old.t + delta).coerceAtLeast(0.0)
+                val bt = r.samples.minByOrNull { abs(it.t - t) }?.bt
+                _current.value = r.copy(marks = (r.marks - old + old.copy(t = t, bt = bt)).sortedBy { it.t })
+                changed = true
+            }
+        }
+        val lm = if (r != null) RoastAnalysis.find(_liveMarks.value, m, offset) else RoastAnalysis.find(_liveMarks.value, m)
+        if (lm != null) {
+            val t = lm.t + delta
+            val bt = _live.value.minByOrNull { abs(it.t - t) }?.bt
+            _liveMarks.value = (_liveMarks.value - lm + lm.copy(t = t, bt = bt)).sortedBy { it.t }
+            changed = true
+        }
+        return changed
     }
 
     /** Smaže poslední značku jen v záznamu (Portenta značky nevrací). */

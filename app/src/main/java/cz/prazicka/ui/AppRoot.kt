@@ -208,7 +208,7 @@ private fun Rail(screen: Screen, go: (Screen) -> Unit, onStop: () -> Unit) {
         ) {
             FlameIcon(Color.White, 26.dp, crossed = true)
             Text("STOP", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, letterSpacing = 1.sp)
-            Text("ohřevu", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+            Text("pražení", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }

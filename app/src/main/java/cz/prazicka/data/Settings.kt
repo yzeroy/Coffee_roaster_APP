@@ -38,6 +38,11 @@ data class AppSettings(
     val manualCoolfan: Int = 100,
     /** Pás na spodním okraji obrazovky (dp) – aby ovládání nebylo až u hrany displeje. */
     val bottomBand: Int = 16,
+    /** Tlačítko 2. crack – jde vypnout, když se 2. crack nepoužívá. */
+    val useSecondCrack: Boolean = true,
+    /** Začátek a konec Maillardovy fáze (°C) pro automatické značky v grafu. */
+    val maillardStart: Double = 145.0,
+    val maillardEnd: Double = 165.0,
 )
 
 /** Nastavení aplikace. Token se ukládá zvlášť, šifrovaný klíčem v Android Keystore. */
@@ -66,6 +71,9 @@ class SettingsStore(context: Context) {
         manualCooler = prefs.getInt("manual_cooler", 60),
         manualCoolfan = prefs.getInt("manual_coolfan", 100),
         bottomBand = prefs.getInt("bottom_band", 16),
+        useSecondCrack = prefs.getBoolean("use_second_crack", true),
+        maillardStart = prefs.getFloat("maillard_start", 145f).toDouble(),
+        maillardEnd = prefs.getFloat("maillard_end", 165f).toDouble(),
     )
 
     fun update(f: (AppSettings) -> AppSettings) {
@@ -88,6 +96,9 @@ class SettingsStore(context: Context) {
             .putInt("manual_cooler", s.manualCooler)
             .putInt("manual_coolfan", s.manualCoolfan)
             .putInt("bottom_band", s.bottomBand)
+            .putBoolean("use_second_crack", s.useSecondCrack)
+            .putFloat("maillard_start", s.maillardStart.toFloat())
+            .putFloat("maillard_end", s.maillardEnd.toFloat())
             .apply()
         _settings.value = s
     }

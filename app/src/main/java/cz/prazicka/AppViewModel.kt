@@ -94,9 +94,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var pendingGas = 0.0
     private var lastGasSent = 0L
 
-    /** Plyn z posuvníku: nejvýš 2× za sekundu a vždy poslední hodnota (API 3.2). */
+    /** Firmware umí vypnout plyn během pražení (API 15.2, cap `gas_off`). */
+    val canGasOff: Boolean get() = client.hello?.has("gas_off") == true
+
+    /**
+     * Plyn z posuvníku: nejvýš 2× za sekundu a vždy poslední hodnota (API 3.2).
+     * Pod 5 % = vypnout plyn (jen s `gas_off`), jinak 10–100 %.
+     */
     fun setGas(pct: Double) {
-        pendingGas = pct.coerceIn(10.0, 100.0)
+        pendingGas = when {
+            pct < 5.0 && canGasOff -> 0.0
+            else -> pct.coerceIn(10.0, 100.0)
+        }
         if (gasJob?.isActive == true) return
         gasJob = viewModelScope.launch {
             val wait = 500 - (PortentaClient.now() - lastGasSent)
@@ -108,7 +117,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setVfd(i: Int, pct: Int) = cmd("vfd_set") { put("vfd", i); put("pct", pct) }
+    /**
+     * Měnič. Míchač a chlazení (chladicí ventilátor) jsou spřažené: míchač běží jen se zapnutým chlazením
+     * (spuštění míchače zapne i chlazení, vypnutí chlazení zastaví i míchač) – API 15.4.
+     */
+    fun setVfd(i: Int, pct: Int) = viewModelScope.launch {
+        val cmdOf = { k: Int -> status.value?.vfd?.getOrNull(k)?.cmd ?: 0.0 }
+        if (i == 2 && pct > 0 && cmdOf(3) <= 0.0) {
+            val f = client.command("vfd_set") { put("vfd", 3); put("pct", 100) }
+            if (!f.ok) { toast(Texts.err(f.err, f.msg)); return@launch }
+        }
+        if (i == 3 && pct <= 0 && cmdOf(2) > 0.0) {
+            client.command("vfd_set") { put("vfd", 2); put("pct", 0) }
+        }
+        val r = client.command("vfd_set") { put("vfd", i); put("pct", pct) }
+        if (!r.ok) toast(Texts.err(r.err, r.msg))
+    }
+
+    private val vfdPending = IntArray(4) { -1 }
+    private val vfdJobs = arrayOfNulls<Job>(4)
+    private val vfdLastSent = LongArray(4)
+
+    /** Buben / odtah z posuvníku: nejvýš 2× za sekundu a vždy poslední hodnota (API 3.2). */
+    fun setVfdSlider(i: Int, pct: Int) {
+        vfdPending[i] = pct
+        if (vfdJobs[i]?.isActive == true) return
+        vfdJobs[i] = viewModelScope.launch {
+            val wait = 500 - (PortentaClient.now() - vfdLastSent[i])
+            if (wait > 0) delay(wait)
+            vfdLastSent[i] = PortentaClient.now()
+            val v = vfdPending[i]
+            val r = client.command("vfd_set") { put("vfd", i); put("pct", v) }
+            if (!r.ok) toast(Texts.err(r.err, r.msg))
+        }
+    }
+
+    /** Posun značky v grafu o [delta] s (jen v aplikaci, Portenta se nemění). */
+    fun shiftMark(m: cz.prazicka.data.Mark, delta: Double) {
+        if (!c.recorder.shiftMark(m, delta)) toast("Značku se nepodařilo posunout")
+    }
     fun heatStart() = cmd("heat_start")
 
     /**
@@ -144,7 +191,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         c.recorder.startManualCooling()
         val r = client.command("heat_stop")
         if (!r.ok) { toast(Texts.err(r.err, r.msg)); return@launch }
-        for ((i, pct) in listOf(2 to st.manualCooler, 3 to st.manualCoolfan)) {
+        // nejdřív chlazení, pak míchač (míchač smí běžet jen s chlazením)
+        for ((i, pct) in listOf(3 to st.manualCoolfan.coerceAtLeast(if (st.manualCooler > 0) 10 else 0), 2 to st.manualCooler)) {
             val a = client.command("vfd_set") { put("vfd", i); put("pct", pct) }
             if (!a.ok) toast("${Texts.vfdNames[i]}: ${Texts.err(a.err, a.msg)}")
         }
@@ -179,6 +227,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Značka pražení: při receptuře přes Portentu, bez receptury jen do záznamu. */
     fun roastMark(event: String) {
         val roast = status.value?.roast
+        // obrat Portenta nezná – je jen v aplikaci
+        if (event == "tp") {
+            if (!c.recorder.addLocalMark("tp")) toast("Záznam neběží – značka je jen v grafu")
+            return
+        }
         if (roast != null && (roast.phase == "preheat" || roast.phase == "roast")) {
             cmd("roast_event") { put("event", event) }
         } else {

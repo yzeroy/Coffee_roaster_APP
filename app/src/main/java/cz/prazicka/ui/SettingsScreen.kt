@@ -201,8 +201,12 @@ fun SettingsScreen(vm: AppViewModel, go: (Screen) -> Unit) {
                     Label("Chlazení po vysypání při ručním pražení", size = 13.sp)
                     Label("Míchač")
                     Segmented(listOf(30, 60, 80, 100).map { it.toString() to "$it %" }, settings.manualCooler.toString(), { v -> vm.updateSettings { it.copy(manualCooler = v.toInt()) } }, Modifier.fillMaxWidth())
-                    Label("Chladicí ventilátor")
+                    Label("Chlazení (chladicí ventilátor)")
                     Segmented(listOf(50, 80, 100).map { it.toString() to "$it %" }, settings.manualCoolfan.toString(), { v -> vm.updateSettings { it.copy(manualCoolfan = v.toInt()) } }, Modifier.fillMaxWidth())
+                    CheckRow("Používat 2. crack (tlačítko v událostech)", settings.useSecondCrack) { v -> vm.updateSettings { it.copy(useSecondCrack = v) } }
+                    Label("Maillardova fáze v grafu – svislé čáry a délka fáze", size = 13.sp)
+                    TempStepper("Začátek (po obratu)", settings.maillardStart, 120.0, 170.0) { v -> vm.updateSettings { it.copy(maillardStart = v, maillardEnd = maxOf(it.maillardEnd, v + 5)) } }
+                    TempStepper("Konec (před 1. crackem)", settings.maillardEnd, 130.0, 200.0) { v -> vm.updateSettings { it.copy(maillardEnd = maxOf(v, it.maillardStart + 5)) } }
                     Label("Obrazovka během ohřevu nezhasíná.")
                 }
                 Panel(Modifier.fillMaxWidth()) {
@@ -258,3 +262,14 @@ private fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Uni
 }
 
 private fun fmtTime(ms: Long) = SimpleDateFormat("d. M. HH:mm", Locale.US).format(Date(ms))
+
+/** Řádek s teplotou a tlačítky −5 / −1 / +1 / +5 °C. */
+@Composable
+private fun TempStepper(label: String, value: Double, min: Double, max: Double, onChange: (Double) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        listOf(-5, -1).forEach { d -> SecondaryButton("$d", { onChange((value + d).coerceIn(min, max)) }, height = 36.dp) }
+        Text("${value.toInt()} °C", fontFamily = Mono, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.width(64.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        listOf(1, 5).forEach { d -> SecondaryButton("+$d", { onChange((value + d).coerceIn(min, max)) }, height = 36.dp) }
+    }
+}

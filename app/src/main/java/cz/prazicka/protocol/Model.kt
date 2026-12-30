@@ -262,6 +262,7 @@ object Texts {
         11 -> "Buben nebo odtah se před zapálením nerozjel"
         12 -> "Plamen nenaskočil"
         14 -> "Měnič nezastavil"
+        15 -> "Buben se zasekl"
         else -> "Neznámá chyba (kód $code)"
     }
 
@@ -270,6 +271,7 @@ object Texts {
         7, 12 -> "Hořák je vypnutý, buben a odtah běží na maximum."
         10 -> "Měniče stojí."
         11 -> "Nerozjetý měnič stojí, druhý běží na maximum."
+        15 -> "Hořák je vypnutý, buben stojí, odtah na 20 %, chlazení naplno, míchač stojí."
         else -> "Hořák je vypnutý."
     }
 
@@ -295,7 +297,8 @@ object Texts {
         return if (msg.isNullOrBlank()) base else "$base: $msg"
     }
 
-    val vfdNames = listOf("Buben", "Odtah", "Míchač", "Ventilátor")
+    /** Pořadí podle API: 0 buben, 1 odtah, 2 míchač (cooler), 3 chlazení = chladicí ventilátor (coolfan). */
+    val vfdNames = listOf("Buben", "Odtah", "Míchač", "Chlazení")
 
     fun mode(mode: String) = when (mode) {
         "manual" -> "Ručně"
@@ -323,7 +326,9 @@ object Texts {
         "preheat_hold" -> "Teplota dosažena"
         "charge_ready" -> "Předehřev hotov"
         "reset" -> "Reset grafu"
-        "tp" -> "Bod zvratu"
+        "tp" -> "Obrat"
+        "maillard" -> "Maillard"
+        "maillard_end" -> "Konec Maillarda"
         "note" -> "Poznámka"
         else -> e
     }

@@ -1,7 +1,13 @@
 package cz.prazicka.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.pointerInput
+import cz.prazicka.data.RoastAnalysis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -32,8 +38,19 @@ object Curves {
     const val AIR = "air"
     const val EXH = "exh"
     const val ROR = "ror"
+    const val ROR_EXH = "ror_exh"
+    const val PRED = "pred"
     const val GAS = "gas"
-    val all = listOf(BT to "Zrno", SP to "Křivka / cíl", AIR to "Vzduch (okolí)", EXH to "Odtah (komín)", ROR to "RoR", GAS to "Plyn")
+    val all = listOf(
+        BT to "Zrno", SP to "Křivka / cíl", AIR to "Vzduch (okolí)", EXH to "Odtah (komín)",
+        ROR to "RoR zrna", ROR_EXH to "RoR odtahu", PRED to "Předpověď zrna", GAS to "Plyn",
+    )
+}
+
+/** Poloha značek v grafu z posledního vykreslení – pro klepnutí na značku. */
+private class MarkHits {
+    var xs: List<Pair<Float, Mark>> = emptyList()
+    fun nearest(x: Float, tol: Float): Mark? = xs.minByOrNull { kotlin.math.abs(it.first - x) }?.takeIf { kotlin.math.abs(it.first - x) <= tol }?.second
 }
 
 /**
@@ -51,9 +68,16 @@ fun RoastGraph(
     bandTarget: Double? = null,
     hidden: Set<String> = emptySet(),
     minSpan: Double = 720.0,
+    /** Klepnutí na svislou značku (posun značky). Null = značky nejsou klikací. */
+    onMarkTap: ((Mark) -> Unit)? = null,
 ) {
     val tm = rememberTextMeasurer()
-    Canvas(modifier) {
+    val hits = remember { MarkHits() }
+    val tap by rememberUpdatedState(onMarkTap)
+    val tapMod = if (onMarkTap == null) Modifier else Modifier.pointerInput(Unit) {
+        detectTapGestures { pos -> hits.nearest(pos.x, 28.dp.toPx())?.let { m -> tap?.invoke(m) } }
+    }
+    Canvas(modifier.then(tapMod)) {
         val left = 40.dp.toPx()
         val right = size.width - 30.dp.toPx()
         val top = 8.dp.toPx()
@@ -146,13 +170,46 @@ fun RoastGraph(
         if (Curves.EXH !in hidden) series(samples, origin, { it.exh }, ::x, ::yT, C.exh, 2.dp.toPx())
         if (Curves.AIR !in hidden) series(samples, origin, { it.air }, ::x, ::yT, C.air, 2.dp.toPx())
         if (Curves.ROR !in hidden) series(samples, origin, { it.ror }, ::x, ::yR, C.ror, 2.dp.toPx())
+        // RoR odtahu počítá aplikace (Portenta posílá jen RoR zrna)
+        if (Curves.ROR_EXH !in hidden) {
+            val pts = RoastAnalysis.ror(samples, { it.exh })
+            if (pts.size >= 2) {
+                val p = Path()
+                pts.forEachIndexed { i, (t, r) -> if (i == 0) p.moveTo(x(t - origin), yR(r)) else p.lineTo(x(t - origin), yR(r)) }
+                drawPath(p, C.exh.copy(alpha = 0.8f), style = Stroke(width = 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 6f))))
+            }
+        }
         if (Curves.BT !in hidden) series(samples, origin, { it.bt }, ::x, ::yT, C.bt, 3.dp.toPx())
+        // předpověď teploty zrna podle současného stoupání – kousek před aktuální bod
+        if (Curves.PRED !in hidden && Curves.BT !in hidden && marks.none { it.event == "drop" }) {
+            RoastAnalysis.predict(samples)?.let { (a, b) ->
+                drawLine(
+                    C.bt.copy(alpha = 0.55f), Offset(x(a.first - origin), yT(a.second)), Offset(x(b.first - origin), yT(b.second)),
+                    2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f)),
+                )
+                drawCircle(C.bt.copy(alpha = 0.55f), 3.dp.toPx(), Offset(x(b.first - origin), yT(b.second)))
+            }
+        }
+
+        // Maillardova fáze: pásmo a délka
+        val mStart = marks.firstOrNull { it.event == "maillard" }
+        if (mStart != null) {
+            val mEnd = marks.firstOrNull { it.event == "maillard_end" && it.t >= mStart.t }
+            val endT = mEnd?.t ?: samples.lastOrNull()?.t ?: mStart.t
+            val x1 = x(mStart.t - origin)
+            val x2 = x(endT - origin)
+            drawRect(C.ror.copy(alpha = 0.07f), Offset(x1, top), Size(max(0f, x2 - x1), plotBottom - top))
+            val dur = cz.prazicka.protocol.mmss(endT - mStart.t)
+            text(tm, "Maillard $dur", Offset(x1 + 4.dp.toPx(), plotBottom - 18.dp.toPx()), TextStyle(color = C.ror, fontSize = 12.sp, fontWeight = FontWeight.Bold))
+        }
 
         // značky
+        hits.xs = marks.map { x(it.t - origin) to it }
         marks.forEachIndexed { i, m ->
             val xx = x(m.t - origin)
             val col = when (m.event) {
-                "fc_start", "fc_end", "sc_start" -> C.ror
+                "fc_start", "fc_end", "sc_start", "maillard", "maillard_end" -> C.ror
+                "tp" -> C.air
                 "preheat", "preheat_hold", "charge_ready" -> C.btSoft
                 "charge" -> C.ok
                 "note" -> C.purple

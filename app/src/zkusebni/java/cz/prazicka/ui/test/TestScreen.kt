@@ -132,7 +132,8 @@ fun TestScreen(vm: AppViewModel) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(name, color = C.muted, fontSize = 13.sp, modifier = Modifier.width(80.dp))
                             Segmented(
-                                listOf("ok" to "OK", "nostop" to "nestaví", "offline" to "offline", "err" to "chyba"),
+                                listOf("ok" to "OK", "nostop" to "nestaví", "offline" to "offline", "err" to "chyba") +
+                                    (if (i == 0) listOf("jam" to "zasekl") else emptyList()),
                                 if (cur.startsWith("err")) "err" else cur,
                                 { f -> vm.cmd("sim_vfd") { put("vfd", i); put("fault", f); if (f == "err") put("code", 12) } },
                                 Modifier.weight(1f), enabled = vfdAllowed, height = 34.dp,

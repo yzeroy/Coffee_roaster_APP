@@ -99,7 +99,7 @@ fun RecipeDraft.parse(): Pair<Recipe?, String?> {
             dropBt = num(dropBt, "Vysypání při"),
             dropTMax = time(dropTMax, "Vysypání nejpozději"),
             coolCooler = int(cooler, "Míchač"),
-            coolFan = int(coolfan, "Ventilátor"),
+            coolFan = int(coolfan, "Chlazení"),
             notes = notes,
         ) to null
     } catch (e: IllegalArgumentException) {
@@ -245,7 +245,7 @@ private fun RecipeEditor(
                 Panel(Modifier.weight(1f)) {
                     SectionTitle("Rozpis měničů (%)")
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("Od času", "Buben", "Odtah", "Míchač", "Ventilátor").forEach { Label(it, modifierWeight = true) }
+                        listOf("Od času", "Buben", "Odtah", "Míchač", "Chlazení").forEach { Label(it, modifierWeight = true) }
                         Box(Modifier.width(40.dp))
                     }
                     d.vfd.forEachIndexed { i, row ->
@@ -271,7 +271,7 @@ private fun RecipeEditor(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Field(d.cooler, { set(d.copy(cooler = it)) }, "Míchač %", Modifier.weight(1f), numeric = true, mono = true)
-                        Field(d.coolfan, { set(d.copy(coolfan = it)) }, "Ventilátor %", Modifier.weight(1f), numeric = true, mono = true)
+                        Field(d.coolfan, { set(d.copy(coolfan = it)) }, "Chlazení %", Modifier.weight(1f), numeric = true, mono = true)
                     }
                     Label("Portenta jen ohlásí „připraveno k vysypání“, vysypáváš ty.")
                 }

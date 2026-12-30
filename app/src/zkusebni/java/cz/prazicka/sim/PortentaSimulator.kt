@@ -40,7 +40,8 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
     companion object {
         const val FW = "sim-1.0"
         const val PROTO = 1
-        val CAPS = listOf("base", "event_log", "pid", "autotune", "recipe", "sim")
+        /** `gas_off` = návrh API 15.2 (vypnutí plynu během pražení) – simulátor ho umí, aby šel vyzkoušet. */
+        val CAPS = listOf("base", "event_log", "pid", "autotune", "recipe", "sim", "gas_off")
         const val HZ_10 = 31.25
         const val HZ_100 = 62.5
         const val RAMP_HZ_S = 6.0
@@ -195,6 +196,10 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
     private var statusAccumMs = 0L
     private var statusSimAccumMs = 0L
     private var gasBeforeReignite = 0.0
+    /** Zapálení po vypnutí plynu (API 15.2): režim, do kterého se po potvrzení plamene přejde. */
+    private var relightMode: String? = null
+    /** Jak dlouho se zaseknutý buben netočí, i když má (s) – API 15.3. */
+    private var drumStuckS = 0.0
     private var dirty = true
 
     init {
@@ -431,6 +436,7 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
         }
 
         updateVfds(dt)
+        checkDrumJam(dt)
         updateFlameModel()
         updateThermal(dt)
         updateRor()
@@ -461,8 +467,19 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
             var target = if (powered) pctToHz(vfdCmd[i]) else 0.0
             if (vfdFault[i] == "nostop" && vfdCmd[i] <= 0) target = vfdHz[i]
             if (vfdFault[i] == "offline") target = vfdHz[i]
+            if (vfdFault[i] == "jam") target = 0.0
             val step = RAMP_HZ_S * dt
             vfdHz[i] = if (vfdHz[i] < target) min(target, vfdHz[i] + step) else max(target, vfdHz[i] - step)
+        }
+    }
+
+    /** API 15.3: buben má běžet, ale netočí se → po 3 s chyba 15 a chlazení bez míchání. */
+    private fun checkDrumJam(dt: Double) {
+        val stuck = vfdFault[0] == "jam" && powered && vfdCmd[0] > 0.0 && vfdHz[0] < 1.0
+        drumStuckS = if (stuck) drumStuckS + dt else 0.0
+        if (drumStuckS >= 3.0 && state != "HALTED") {
+            drumStuckS = 0.0
+            halt(15, "buben zaseknuty", 0) { vfdCmd[0] = 0.0; vfdCmd[1] = 20.0; vfdCmd[2] = 0.0; vfdCmd[3] = 100.0 }
         }
     }
 
@@ -629,7 +646,16 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
                     ignStep = ""
                     if (reigniting) {
                         reigniting = false
-                        event("info", "ignition", "opakovane zapaleni uspesne") { put("ok", true) }
+                        val rm = relightMode
+                        if (rm != null) {
+                            relightMode = null
+                            mode = rm
+                            if (rm == "pid") bumpless(sp)
+                            if (rm == "recipe") bumpless(recipeTarget() ?: sp)
+                            event("info", "ignition", "zapaleno po vypnuti plynu") { put("ok", true) }
+                        } else {
+                            event("info", "ignition", "opakovane zapaleni uspesne") { put("ok", true) }
+                        }
                     } else {
                         event("info", "flame", "plamen potvrzen") { put("flame", 1) }
                         event("info", "ignition", "zapaleno") { put("ok", true) }
@@ -1073,14 +1099,18 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
         pct = r1(pct)
         val ign = state == "IGNITION_INTERLOCK" || state == "IGNITION_SEQUENCE"
         requireState(state == "READY" || state == "RUNNING" || (ign && i >= 2), "vfd_set v tomto stavu nelze")
+        var fanAuto = false
         if (heatingState() && i <= 1 && pct == 0.0) {
             event("warn", "vfd", "za ohrevu nelze zastavit ${if (i == 0) "buben" else "odtah"}") { put("vfd", i); put("err", 0) }
         } else {
             vfdCmd[i] = pct
             if (recipeRunning()) overrideVfd[i] = true
+            // API 15.4: míchač jen s chlazením
+            if (i == 2 && pct > 0 && vfdCmd[3] <= 0.0) { vfdCmd[3] = 100.0; fanAuto = true }
+            if (i == 3 && pct == 0.0 && vfdCmd[2] > 0.0) vfdCmd[2] = 0.0
             dirty = true
         }
-        return buildJsonObject { put("pct", pct) }
+        return buildJsonObject { put("pct", pct); if (fanAuto) put("coolfan", 100) }
     }
 
     private fun startHeat() {
@@ -1119,13 +1149,41 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
     private fun cmdGasSet(o: JsonObject) {
         if (at != null) throw CmdError("busy", "probiha ladeni")
         requireState(state == "RUNNING", "gas_set jen ve stavu RUNNING")
-        val pct = num(o, "pct", 10.0, 100.0)!!
+        val pct = num(o, "pct", 0.0, 100.0)!!
+        if (pct > 0 && pct < 10) throw CmdError("out_of_range", "plyn 0 nebo 10–100 %", "pct")
+        if (pct == 0.0) {
+            // API 15.2: vypnout plyn, pražení běží dál
+            requireState(ignStep.isEmpty(), "probiha zapalovani")
+            burnerOff()
+            flame = 0
+            if (mode != "manual") event("info", "mode", "rucni rezim (plyn vypnut)") { put("mode", "manual"); put("reason", "override") }
+            mode = "manual"
+            if (recipeRunning()) overrideGas = true
+            event("info", "heat", "plyn vypnut obsluhou")
+            dirty = true
+            return
+        }
+        if (!power) { relight(r1(pct), "manual"); if (recipeRunning()) overrideGas = true; return }
         gas = r1(pct)
         if (mode != "manual") {
             mode = "manual"
             event("info", "mode", "rucni rezim (zasah obsluhy)") { put("mode", "manual"); put("reason", "override") }
         }
         if (recipeRunning()) overrideGas = true
+        dirty = true
+    }
+
+    /** API 15.2: plyn byl vypnutý – studené zapálení v RUNNING, po potvrzení plamene plyn / režim. */
+    private fun relight(targetGas: Double, targetMode: String) {
+        requireState(ignStep.isEmpty(), "zapalovani uz probiha")
+        reigniting = true
+        relightMode = targetMode
+        ignAttempt = 1
+        gasBeforeReignite = targetGas
+        mode = "manual"
+        power = true
+        event("info", "ignition", "zapaleni po vypnuti plynu, pokus 1/2") { put("attempt", 1); put("of", 2) }
+        ignStep = "power"; ignStepStart = simMs
         dirty = true
     }
 
@@ -1159,6 +1217,12 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
         requireState(state == "RUNNING", "mode_set jen ve stavu RUNNING")
         if (m == "recipe") requireState(phase == "preheat" || phase == "roast", "rezim receptura jen pri bezici recepture")
         if (m != "manual") requireState(reading(0) != null, "neplatna teplota zrna")
+        if (m != "manual" && !power) {
+            // plyn byl vypnutý – nejdřív zapálit (API 15.2)
+            relight(IGNITION_AFTER_GAS, m)
+            if (m == "recipe") overrideGas = false
+            return
+        }
         mode = m
         when (m) {
             "manual" -> if (recipeRunning()) overrideGas = true
@@ -1316,7 +1380,8 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
     private fun cmdSimVfd(o: JsonObject) {
         val i = int(o, "vfd", 0, 3)
         val f = o.str("fault") ?: throw CmdError("missing", "chybi fault", "fault")
-        if (f !in setOf("nostop", "offline", "err", "ok")) throw CmdError("out_of_range", "neznama porucha", "fault")
+        if (f !in setOf("nostop", "offline", "err", "ok", "jam")) throw CmdError("out_of_range", "neznama porucha", "fault")
+        if (f == "jam" && i != 0) throw CmdError("out_of_range", "zaseknout jde jen buben", "fault")
         vfdFault[i] = f
         vfdErrCode[i] = if (f == "err") int(o, "code", 1, 255) else 0
         event("info", "sim", "sim: menic ${VFD_NAMES[i]} $f") { put("what", "vfd") }

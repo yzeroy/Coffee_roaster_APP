@@ -319,4 +319,68 @@ class PortentaSimulatorTest {
         assertTrue(h.runUntil(120.0) { it.state == RoasterState.HALTED })
         assertEquals(12, h.status().fault.code)
     }
+
+    private fun running(): Harness {
+        val h = booted()
+        h.send("heat_start")
+        assertTrue(h.runUntil(40.0) { it.state == RoasterState.RUNNING })
+        return h
+    }
+
+    @Test
+    fun plynNaNulu() {
+        val h = running()
+        assertEquals("out_of_range", h.send("gas_set") { put("pct", 5) }.str("err"))
+        assertTrue(h.send("gas_set") { put("pct", 0) }.bool("ok") == true)
+        h.run(2.0)
+        var s = h.status()
+        assertEquals(RoasterState.RUNNING, s.state)
+        assertFalse(s.burner.power)
+        assertEquals("manual", s.ctrl.mode)
+        // znovu zapálit posunutím plynu
+        assertTrue(h.send("gas_set") { put("pct", 40) }.bool("ok") == true)
+        assertTrue(h.runUntil(40.0) { it.burner.flame == 1 && it.burner.power })
+        h.run(1.0)
+        s = h.status()
+        assertEquals(RoasterState.RUNNING, s.state)
+        assertEquals(40.0, s.burner.gas ?: 0.0, 0.1)
+    }
+
+    @Test
+    fun poVypnutiPlynuPidZnovuZapali() {
+        val h = running()
+        h.send("gas_set") { put("pct", 0) }
+        h.run(1.0)
+        assertTrue(h.send("mode_set") { put("mode", "pid") }.bool("ok") == true)
+        assertTrue(h.runUntil(40.0) { it.burner.flame == 1 && it.ctrl.mode == "pid" })
+    }
+
+    @Test
+    fun zaseknutyBuben() {
+        val h = running()
+        h.send("sim_vfd") { put("vfd", 0); put("fault", "jam") }
+        assertTrue(h.runUntil(20.0) { it.state == RoasterState.HALTED })
+        h.run(1.0)
+        val s = h.status()
+        assertEquals(15, s.fault.code)
+        assertEquals(0, s.fault.vfd)
+        assertFalse(s.burner.power)
+        assertEquals(0.0, s.vfd[0].cmd ?: -1.0, 0.0)
+        assertEquals(20.0, s.vfd[1].cmd ?: -1.0, 0.0)
+        assertEquals(0.0, s.vfd[2].cmd ?: -1.0, 0.0)
+        assertEquals(100.0, s.vfd[3].cmd ?: -1.0, 0.0)
+        assertEquals("out_of_range", h.send("sim_vfd") { put("vfd", 1); put("fault", "jam") }.str("err"))
+    }
+
+    @Test
+    fun michacJenSChlazenim() {
+        val h = booted()
+        val ack = h.send("vfd_set") { put("vfd", 2); put("pct", 50) }
+        assertEquals(100, ack.int("coolfan"))
+        h.run(0.5)
+        assertEquals(100.0, h.status().vfd[3].cmd ?: 0.0, 0.0)
+        h.send("vfd_set") { put("vfd", 3); put("pct", 0) }
+        h.run(0.5)
+        assertEquals(0.0, h.status().vfd[2].cmd ?: -1.0, 0.0)
+    }
 }
