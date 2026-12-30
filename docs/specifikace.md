@@ -51,58 +51,68 @@ Když se tato specifikace a API rozcházejí, platí API. Změna rozhraní = nej
 
 **Blikání celé obrazovky:** u výzev, které vyžadují obsluhu u pražičky (předehřev hotový – nasyp zrno, připraveno k vysypání), **bliká celá obrazovka poloprůhlednou zelenou** (zhruba 1× za sekundu, střídavě silný zelený závoj a nic). Okno výzvy je **nad** závojem a nebliká, aby šlo číst. Tlačítko STOP pražení v liště zůstává vidět a funguje; závoj dotyky nepřebírá. Bliká, dokud obsluha nepotvrdí akci (Vsypáno / Vysypáno) – zavření okna blikání nevypne.
 
-Levá lišta: **Pražení, Receptury, Záznamy, Nastavení** (v testovací variantě navíc **Test**) a dole červené **STOP pražení**. Kalibrace PID a Diagnostika jsou v Nastavení.
+Levá lišta: **Pražení, Záznamy, Nastavení** (v testovací variantě navíc **Test**) a dole červené **STOP pražení**. Kalibrace PID a Diagnostika jsou v Nastavení. Záložka **Receptury** je ve verzi 0.2 skrytá (bod 4.2).
 
-### 4.1 Pražení (hlavní obrazovka)
+### 4.1 Pražení (hlavní obrazovka) – verze 0.2: ruční ovládání
 
-Rozdělená na tři části:
+**Rozsah verze 0.2 (rozhodnutí obsluhy 30. 12. 2026):** pražička se ovládá **ručně táhly a tlačítky**, podobně jako v Artisanu, a pražení se zaznamenává. Jediná automatická část je **předehřev** (PID drží teplotu, aplikace odpočítává výdrž). **Od vsypání je vše ručně** – aplikace nic neřídí a nic sama nezapisuje. Receptury a řízení teploty během pražení jsou připravené v kódu, ale skryté do dalších verzí (bod 9a). Kalibrace PID zůstává v Nastavení (PID se používá pro předehřev).
+
+Obrazovka má tři části: graf, panel hodnot se záhlavím a ovládání (táhla a tlačítka událostí).
 
 **Graf (většina plochy)**
 - Osa X: čas od vsypání (před vsypáním záporný čas nebo čas od začátku záznamu).
-- Křivky: teplota zrna `bt`, vzduch – okolí `air` (TP1, teplota **vně** pražičky, mění se pomalu), odtah – komín `exh` (TP2), křivka vzduchu (okolí) je ve výchozím stavu skrytá – leží pod rozsahem osy, hodnota je v panelu, RoR zrna `bt_ror` (vlastní osa vpravo), cílová teplota `sp`, plyn `out`/`gas` (vlastní osa 0–100 %).
-- Křivka receptury (`curve`) na pozadí, když je nahraná.
-- Svislé značky událostí (`charge`, `fc_start`, `fc_end`, `sc_start`, `drop`) a chyb.
-- **RoR odtahu** (čárkovaná křivka na ose RoR): aplikace ho počítá sama z `exh` jako sklon přímky proložené vzorky za posledních 30 s (°C/min). RoR zrna posílá Portenta.
-- **Předpověď teploty zrna**: čárkovaná úsečka z aktuálního bodu 60 s dopředu podle současného RoR zrna (zakončená tečkou), lehce před aktuální teplotou. Jen pro orientaci, neukládá se.
-- **Obrat** (`tp`): nejnižší teplota zrna po vsypání. Aplikace ho zapíše sama, jakmile teplota stoupne o 1 °C nad minimum (nejdřív 20 s po vsypání); tlačítkem **Obrat** jde zapsat ručně. Je to značka aplikace, Portentě se neposílá. Starší záznamy mohou mít `dry_end` („Konec sušení“) – zobrazí se dál.
-- **Maillardova fáze**: svislá čára **Maillard**, když zrno po obratu dosáhne začátku (výchozí 145 °C), a čára **Konec Maillarda** při konci (výchozí 165 °C) nebo při 1. cracku, podle toho, co nastane dřív. Pásmo mezi nimi je podbarvené a v grafu je vypsaná jeho délka („Maillard mm:ss“). Obě teploty jdou nastavit v Nastavení. Značky se ukládají do záznamu.
-- **Posun značky**: klepnutí na svislou značku (1. crack, obrat, Maillard…) otevře okno s posunem o −60 / −30 / −10 / +10 / +30 / +60 s. Posun se hned projeví v grafu, ve stopkách a v ukládaném záznamu. Portentě se nic neposílá (čas `charge` určuje dál Portenta).
-- **Předehřev je v grafu vždy zapsaný** (receptura i ruční pražení): značka **Předehřev** v okamžiku spuštění (stisk tlačítka), značka **Teplota dosažena** (začátek výdrže, u receptury `preheat_hold`), značka **Předehřev hotov** (`charge_ready`) a pásmo výdrže podbarvené. Značky se ukládají i do záznamu.
-- Viditelnost jednotlivých křivek lze zapínat a vypínat; přiblížení a posun gestem, tlačítko „zpět na živý průběh“.
-- **Reset grafu** (jen ruční pražení, tj. bez receptury): smaže dosavadní průběh v grafu a začne čas znovu od 0 (např. po předehřátí před vsypáním). S potvrzením. Když běží záznam, dosavadní část se ze záznamu odstraní a záznam pokračuje od resetu. Na řízení pražičky nemá žádný vliv (Portentě se nic neposílá). U receptury se nenabízí – tam čas určuje vsypání v Portentě.
+- Křivky: teplota zrna `bt`, odtah – komín `exh` (TP2), vzduch – okolí `air` (TP1, ve výchozím stavu skrytá), RoR zrna `bt_ror` (počítá Portenta, vlastní osa vpravo), **RoR odtahu** (čárkovaně, počítá aplikace z `exh` jako sklon přímky proložené vzorky za posledních 30 s, °C/min), plyn (vlastní osa 0–100 %).
+- **Předpověď teploty zrna**: čárkovaná úsečka z aktuálního bodu 60 s dopředu podle současného RoR zrna, zakončená tečkou, lehce před aktuální teplotou. Jen zobrazení, neukládá se a nic neřídí.
+- Cílová teplota se kreslí jen během předehřevu. Křivka receptury se ve verzi 0.2 nekreslí.
+- **Svislé značky** zapisuje **jen obsluha tlačítky** (žádná značka se nezapisuje automaticky): Vsypání, Obrat, Maillard, Konec Maillarda, 1. crack, Konec 1. cracku, 2. crack, Vysypání, Poznámka. Dále značky předehřevu (níže) a chyby.
+- **Doba úseků**: mezi každými dvěma sousedními značkami událostí (od Vsypání do Vysypání) je v grafu vypsaná délka úseku, např. „Obrat → Maillard 2:35“. Pásmo mezi Maillard a Konec Maillarda je podbarvené.
+- **Posun značky**: klepnutí na svislou značku otevře okno s posunem o −60 / −30 / −10 / +10 / +30 / +60 s. Posun se hned projeví v grafu, v délkách úseků, ve stopkách a v ukládaném záznamu. Portentě se nic neposílá.
+- **Předehřev je v grafu vždy zapsaný**: značka **Předehřev** při spuštění, **Teplota dosažena** (začátek výdrže), **Předehřev hotov** a podbarvené pásmo výdrže. Značky se ukládají i do záznamu.
+- Viditelnost křivek lze zapínat a vypínat; přiblížení a posun gestem, tlačítko „zpět na živý průběh“.
+- **Reset grafu**: smaže dosavadní průběh a začne čas znovu od 0. S potvrzením. Když běží záznam, dosavadní část se ze záznamu odstraní. Na řízení pražičky nemá vliv.
 
-**Panel hodnot (pruh nahoře nebo vpravo)**
-- Velké číslo: teplota zrna a RoR. Menší: vzduch (okolí), odtah (komín), plyn, cíl.
-- Stav automatu česky (např. „Připraveno“, „Zapalování“, „Pražení“, „Chyba“), fáze receptury.
-- V záhlaví vedle názvu: **celkový čas pražení** (od vsypání) a **stopky**, které spustí 1. crack a vynuluje každá další událost (konec 1. cracku, 2. crack, vysypání) – u stopek je napsané, od které události běží. Po vysypání se oboje zastaví.
-- Indikátory vpravo nahoře: spojení, **STOP OK**, **PSU OK**, **PLAMEN OK / NOK / VYP** (`burner.flame`: 1 = OK, 2 = zapálení selhalo = NOK, 0 = hořák nehoří = VYP), simulace (když firmware hlásí `sim_vfd`/`sim_temp`).
+**Panel hodnot a záhlaví**
+- Velké číslo: teplota zrna a RoR zrna. Menší: odtah (komín), RoR odtahu, vzduch (okolí), plyn.
+- Stav automatu česky (např. „Připraveno“, „Zapalování“, „Předehřev“, „Pražení“, „Chyba“).
+- V záhlaví vedle názvu:
+  - **celkový čas pražení** od Vsypání,
+  - **stopky** – běží od Vsypání a **vynuluje je každá událost** (Obrat, Maillard, Konec Maillarda, 1. crack, Konec 1. cracku, 2. crack, Vysypání); u stopek je napsané, od které události běží. Poznámka stopky nenuluje.
+  - Během předehřevu stopky ani celkový čas neběží. Při Vysypání se oboje zastaví.
+- Indikátory vpravo nahoře: spojení, **STOP OK**, **PSU OK**, **PLAMEN OK / NOK / VYP** (`burner.flame`), simulace (když firmware hlásí `sim_vfd`/`sim_temp`).
+- Je-li plyn vypnutý za pražení (níže), záhlaví ukáže „Plyn vypnutý – pražení běží dál“.
 
-**Ovládání (spodní pruh nebo boční panel)**
-- `Spustit ruční pražení` / `Spustit recepturu`; zastavení tlačítkem STOP pražení v liště.
-- **Teplotu vždy drží PID.** Hlavní ovládací prvek je **cílová teplota zrna** (velké číslo s tlačítky −/+ po 1 °C a 5 °C); změna se pošle `sp_set`.
-- Posuvník plynu (10–100 %, s firmwarem, který umí `gas_off`, 0–100 %) je k dispozici vždy, ale **posunutí přepne na ruční plyn** (`gas_set` → režim `manual`). Aplikace to výrazně ukáže („Plyn řídíš ručně“) a nabídne velké tlačítko **„Řídit teplotou“** (`mode_set pid`), které vrátí řízení na cílovou teplotu plynule, bez skoku plynu.
-- **Vypnutí plynu během pražení** (API 15.2, jen když firmware hlásí `gas_off`): posuvník plynu úplně vlevo pošle `gas_set pct:0` – hořák se vypne, pražení běží dál (stav RUNNING, režim ručně), záhlaví ukáže „Plyn vypnutý – pražení běží dál“. Posunutí plynu nahoru (≥10 %) nebo „Řídit teplotou“ hořák znovu zapálí (Portenta, studené zapálení). Pražení končí jen STOP pražení nebo vysypáním.
-- Režim se zobrazuje jako Teplota (PID) / Ručně / Receptura.
+**Spuštění pražení (dialog) – předehřev jako dosud**
+- teplota předehřevu (předvyplněná poslední použitá),
+- **výdrž** (min, 0 = bez výdrže; předvyplněná poslední použitá): PID dojede na teplotu a drží ji po zadanou dobu, odpočet běží od prvního dosažení teploty ±3 °C a počítá ho aplikace,
+- **„Zaznamenat toto pražení?“ Ano / Ne** – výchozí volba podle Nastavení,
+- **Spustit** pošle `heat_start` se `sp` (API 8.2): zapálení, `RUNNING`, Portenta drží teplotu v režimu `pid`.
+- Během předehřevu velký odpočet „Předehřev – zbývá mm:ss“, před dosažením teploty „Předehřev – ohřev na X °C“. Po konci výdrže výzva **„Předehřev hotový – vsyp zrno“** se zvukem a zeleným blikáním celé obrazovky (bod 4.0). Před koncem výdrže jde vsypat i tak, s upozorněním.
+- Pokud firmware neumí PID (`pid` chybí v `caps`), dialog teplotu nenabízí a předehřev se řídí táhlem plynu.
 
-**Spuštění ručního pražení (dialog):**
-- cílová teplota zrna (předvyplněná poslední použitá),
-- **Předehřev – výdrž** (min, 0 = bez předehřevu; předvyplněná poslední použitá): pražení začíná z pokojové teploty, PID dojede na cílovou teplotu a drží ji po zadanou dobu, teprve potom se objeví výzva **Vsypání**. Odpočet běží od prvního dosažení cíle ±3 °C. U ručního pražení odpočet počítá aplikace (Portenta o něm neví); před koncem výdrže jde vsypat i tak, s upozorněním.
-- **„Zaznamenat toto pražení?“ Ano / Ne** – výchozí volba podle Nastavení („Ukládat ruční pražení“),
-- tlačítko **Spustit** pošle `heat_start` s `sp` (API 1.4), Portenta po zapálení sama přejde do PID na zadanou teplotu.
-- Pokud firmware ještě neumí PID (`pid` chybí v `caps`), dialog cílovou teplotu nenabízí a upozorní, že pražení začne v ručním režimu.
-- Měniče: **buben a odtah posuvníky** přímo na obrazovce (za ohřevu 10–100 %, mimo ohřev i STOP; při tažení se posílá nejvýš 2× za sekundu), u nich skutečná rychlost a otáčky. **Míchač a Chlazení** (chladicí ventilátor) jako dlaždice, klepnutím okno s posuvníkem a rychlými volbami.
-- **Míchač a chlazení jsou spřažené** (API 15.4): míchač smí běžet jen se zapnutým chlazením. Zapnutí míchače při stojícím chlazení nejdřív zapne chlazení na 100 %, vypnutí chlazení zastaví i míchač. Hlídá to Portenta, aplikace posílá příkazy ve správném pořadí a stejné pravidlo kontroluje v recepturách.
-- Tlačítka událostí: Vsypání, Obrat, 1. crack start/konec, 2. crack (jde vypnout v Nastavení), Poznámka, Vysypání.
-- **Vysypání při ručním pražení** (po potvrzení): aplikace pošle `heat_stop` (hořák off, pražení končí), rozjede chlazení (ventilátor) a míchač na rychlosti z Nastavení (výchozí 60 % a 100 %), buben a odtah běží dál. Záznam pokračuje přes chlazení, tlačítko **Ukončit chlazení** zastaví míchač a ventilátor a záznam uloží. Omezení: chlazení řídí aplikace – při výpadku spojení Portenta po 15 s zastaví měniče (u receptury chlazení doběhne samo, API bod 5).
-- Opakované zapálení (`reignite`), když plamen zhasne za provozu. Během opakovaného zapálení zůstává `burner.flame` = 1 (API 8.2), aplikace ukazuje „ZAPALOVÁNÍ“ podle `burner.ignition` a událostí `ignition`, ne „nehoří“.
+**Vsypání = konec předehřevu, dál vše ručně**
+- Tlačítko **Vsypání** zapíše značku a přepne pražení do úplně ručního režimu: aplikace pošle `gas_set` s počátečním plynem pro ruční pražení (Portenta tím přejde do `manual`, API 15.5). Od té chvíle aplikace neposílá `mode_set` ani `sp_set` a nic nereguluje.
+- **Počáteční plyn po vsypání** je nastavitelný (Nastavení, bod 4.6): výchozí „jako automat těsně před vsypáním“ (poslední `ctrl.out`), druhá možnost „pevná hodnota X %“. Logika i hodnota jsou v kódu na jednom místě – mohou se v dalších verzích změnit.
 
-**Vyzvání obsluhy**
-- Během předehřevu velký odpočet „Předehřev – zbývá mm:ss“ (receptura: `status.roast.preheat_left_s`), před dosažením teploty „Předehřev – ohřev na X °C“.
-- `charge_ready:true` (u ručního pražení konec výdrže v aplikaci) → výrazná výzva „Předehřev hotový – vsyp zrno“ se zvukem. Tlačítko Vsypání je do té doby méně výrazné.
-- `drop_ready:true` → výzva „Připraveno k vysypání“ se zvukem.
-- Výzvu lze zavřít; tlačítko akce zůstává zvýrazněné.
+**Ovládání – táhla (hlavní ovládací prvky)**
+- Tři **vodorovná táhla pod sebou**: **Plyn, Buben, Odtah**. Krok **5 %**, u každého tlačítka **−** a **+** (po 5 %) a velká hodnota v %. U bubnu a odtahu i skutečná rychlost (a otáčky bubnu). Při tažení se hodnota posílá nejvýš 2× za sekundu a vždy poslední hodnota po puštění (API 3.2).
+- **Plyn**: 10–100 %. S firmwarem, který umí `gas_off` (API 15.2, čeká na schválení), **0–100 %**: 0 vypne hořák, pražení běží dál (čas, stopky, záznam, buben a odtah); posunutí na 10 % a víc hořák znovu zapálí (Portenta, studené zapálení). Pražení končí jen Vysypáním nebo STOP pražení.
+- Během předehřevu táhlo plynu ukazuje výstup automatu; posunutí převezme plyn ručně (jako dosud), odpočet výdrže běží dál.
+- **Buben a Odtah**: za ohřevu 10–100 % (nesmí stát, API 8.1), mimo ohřev i STOP.
+- **Míchač a Chlazení** (chladicí ventilátor): menší ovládání (dlaždice, klepnutím okno s táhlem, krok 5 %, a STOP). Oba jsou **samostatné** a mohou běžet každý zvlášť. Jediná vazba: **spuštění míchače spustí i chlazení** na 100 %, pokud chlazení stojí. Vypnutí chlazení míchač nezastaví (API 15.4).
+- Názvy měničů: 0 **Buben**, 1 **Odtah**, 2 **Míchač**, 3 **Chlazení**.
 
-**Zaseknutý buben** (API 15.3, chyba 15): Portenta vypne plyn, zastaví buben, odtah dá na 20 %, chlazení na 100 % a míchač zastaví. Aplikace zobrazí chybu „Buben se zasekl“ s popisem, co Portenta udělala.
+**Ovládání – tlačítka událostí**
+- Řada tlačítek: **Vsypání, Obrat, Maillard, Konec Maillarda, 1. crack, Konec 1. cracku, 2. crack, Vysypání, Konec chlazení, Poznámka**.
+- 2. crack jde v Nastavení skrýt (když se 2. crack nepraží).
+- Každá událost jde zapsat jednou; omylem zapsanou jde posunout (výše) nebo smazat. Značky si vede jen aplikace, Portentě se neposílají (bez receptury o nich neví, API 8.6.4).
+
+**Vysypání a chlazení**
+- **Vysypání** (po potvrzení): aplikace pošle `heat_stop` (hořák off, pražení končí), spustí Chlazení a Míchač na rychlosti z Nastavení, buben a odtah běží dál. Stopky a celkový čas se zastaví.
+- Záznam pokračuje přes chlazení. Tlačítko **Konec chlazení** zastaví Míchač a Chlazení a záznam uloží.
+- Omezení: chlazení řídí aplikace – při výpadku spojení Portenta po 15 s zastaví měniče (API bod 5).
+- Opakované zapálení (`reignite`), když plamen zhasne za provozu. Během opakovaného zapálení zůstává `burner.flame` = 1 (API 8.2), aplikace ukazuje „ZAPALOVÁNÍ“.
+
+**Zaseknutý buben** (API 15.3, chyba 15, čeká na schválení): Portenta vypne plyn, zastaví buben, odtah dá na 20 %, Chlazení na 100 % a Míchač zastaví. Aplikace zobrazí chybu „Buben se zasekl“ s popisem, co Portenta udělala.
 
 **Chybový stav (HALTED)**
 - Celoobrazovkový pruh s kódem a příčinou česky (tabulka kódů z API, neznámý kód = „neznámá chyba (kód N)“), měnič, kterého se chyba týká, čas vzniku chyby a popis z Portenty (`fault.msg`).
@@ -110,6 +120,8 @@ Rozdělená na tři části:
 - Po restartu aplikace upozorní, že ohřev je blokovaný, dokud ho obsluha nezruší (`heat_blocked`).
 
 ### 4.2 Receptury
+
+**Ve verzi 0.2 skryté** (záložka i „Vytvořit recepturu ze záznamu“). Popis platí pro další verze.
 
 - Knihovna: seznam, hledání, duplikace, smazání, import/export souboru.
 - Editor:
@@ -163,7 +175,8 @@ Není v levé liště, otevírá se z **Nastavení → Diagnostika**.
 - **Kalibrace PID** (bod 4.3) a **Diagnostika** (bod 4.5) – otevírají se odsud.
 - „Ukládat ruční pražení“ – výchozí odpověď v dialogu před ručním pražením.
 - Používat 2. crack (skryje tlačítko, když se 2. crack nepraží).
-- Maillardova fáze: začátek (výchozí 145 °C) a konec (výchozí 165 °C).
+- **Plyn po vsypání**: „jako automat těsně před vsypáním“ (výchozí) nebo „pevná hodnota“ (5–100 % po 5 %).
+- Chlazení po vysypání: rychlost Míchače a Chlazení.
 - Aktualizace aplikace (bod 7).
 - O aplikaci: verze aplikace, varianta (provozní / testovací), verze protokolu.
 
@@ -239,6 +252,12 @@ Aplikace existuje ve dvou variantách, které se dají nainstalovat vedle sebe:
 **Ochrana před použitím na skutečné pražičce:** testovací nástroje, které ovlivňují pražičku (simulace výpadku spojení, `sim_*`), jsou povolené **jen podle simulace, kterou Portenta hlásí v `hello_ack`** (viz výše). Proti firmwaru bez simulace funguje testovací varianta jako provozní, jen s pruhem „TEST“.
 
 Aplikace v `hello` posílá `"variant":"release"` nebo `"variant":"test"` (API bod 4.1). Firmware variantu jen zaznamená do logu a `diag`, žádná práva navíc nedává.
+
+## 9a. Další verze (připraveno, ve verzi 0.2 skryté)
+
+- Řízení teploty během pražení (PID na cílovou teplotu, „Řídit teplotou“, zobrazení režimu).
+- Receptury (knihovna, editor, poloautomat v Portentě, receptura ze záznamu).
+- Případně automatické značky (obrat, Maillard podle teploty) – ve verzi 0.2 obsluha výslovně nechce nic automatického.
 
 ## 9. Otevřené body
 
