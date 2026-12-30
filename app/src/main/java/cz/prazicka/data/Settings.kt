@@ -40,9 +40,12 @@ data class AppSettings(
     val bottomBand: Int = 16,
     /** Tlačítko 2. crack – jde vypnout, když se 2. crack nepoužívá. */
     val useSecondCrack: Boolean = true,
-    /** Začátek a konec Maillardovy fáze (°C) pro automatické značky v grafu. */
-    val maillardStart: Double = 145.0,
-    val maillardEnd: Double = 165.0,
+    /**
+     * Plyn po vsypání (verze 0.2): „pid“ = jako automat těsně před vsypáním (poslední výstup PID),
+     * „fixed“ = pevná hodnota [gasAfterChargePct]. Logika je v [cz.prazicka.AppViewModel.gasAfterCharge].
+     */
+    val gasAfterCharge: String = "pid",
+    val gasAfterChargePct: Int = 50,
 )
 
 /** Nastavení aplikace. Token se ukládá zvlášť, šifrovaný klíčem v Android Keystore. */
@@ -72,8 +75,8 @@ class SettingsStore(context: Context) {
         manualCoolfan = prefs.getInt("manual_coolfan", 100),
         bottomBand = prefs.getInt("bottom_band", 16),
         useSecondCrack = prefs.getBoolean("use_second_crack", true),
-        maillardStart = prefs.getFloat("maillard_start", 145f).toDouble(),
-        maillardEnd = prefs.getFloat("maillard_end", 165f).toDouble(),
+        gasAfterCharge = prefs.getString("gas_after_charge", "pid") ?: "pid",
+        gasAfterChargePct = prefs.getInt("gas_after_charge_pct", 50),
     )
 
     fun update(f: (AppSettings) -> AppSettings) {
@@ -97,8 +100,8 @@ class SettingsStore(context: Context) {
             .putInt("manual_coolfan", s.manualCoolfan)
             .putInt("bottom_band", s.bottomBand)
             .putBoolean("use_second_crack", s.useSecondCrack)
-            .putFloat("maillard_start", s.maillardStart.toFloat())
-            .putFloat("maillard_end", s.maillardEnd.toFloat())
+            .putString("gas_after_charge", s.gasAfterCharge)
+            .putInt("gas_after_charge_pct", s.gasAfterChargePct)
             .apply()
         _settings.value = s
     }

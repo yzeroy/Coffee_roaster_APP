@@ -41,7 +41,7 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
         const val FW = "sim-1.0"
         const val PROTO = 1
         /** `gas_off` = návrh API 15.2 (vypnutí plynu během pražení) – simulátor ho umí, aby šel vyzkoušet. */
-        val CAPS = listOf("base", "event_log", "pid", "autotune", "recipe", "sim", "gas_off")
+        val CAPS = listOf("base", "event_log", "pid", "autotune", "recipe", "sim", "gas_off", "cool_link")
         const val HZ_10 = 31.25
         const val HZ_100 = 62.5
         const val RAMP_HZ_S = 6.0
@@ -977,6 +977,8 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
                 val cool = r.obj("cool")
                 if (!overrideVfd[2]) vfdCmd[2] = cool?.dbl("cooler") ?: vfdCmd[2]
                 if (!overrideVfd[3]) vfdCmd[3] = cool?.dbl("coolfan") ?: vfdCmd[3]
+                // API 15.4: chlazení receptury s míchačem a bez ventilátoru – ventilátor na 100 %
+                if (vfdCmd[2] > 0.0 && vfdCmd[3] <= 0.0 && !overrideVfd[3]) vfdCmd[3] = 100.0
                 if (linkLost) {
                     coolNoLinkMs += (dt * 1000).toLong()
                     if (coolNoLinkMs >= (COOL_HOLD_S * 1000).toLong()) {
@@ -1103,11 +1105,14 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
         if (heatingState() && i <= 1 && pct == 0.0) {
             event("warn", "vfd", "za ohrevu nelze zastavit ${if (i == 0) "buben" else "odtah"}") { put("vfd", i); put("err", 0) }
         } else {
+            val was = vfdCmd[i]
             vfdCmd[i] = pct
             if (recipeRunning()) overrideVfd[i] = true
-            // API 15.4: míchač jen s chlazením
-            if (i == 2 && pct > 0 && vfdCmd[3] <= 0.0) { vfdCmd[3] = 100.0; fanAuto = true }
-            if (i == 3 && pct == 0.0 && vfdCmd[2] > 0.0) vfdCmd[2] = 0.0
+            // API 15.4 (cool_link): spuštění míchače spustí i chlazení, když stojí; jinak jsou samostatné
+            if (i == 2 && was <= 0.0 && pct > 0 && vfdCmd[3] <= 0.0) {
+                vfdCmd[3] = 100.0; fanAuto = true
+                if (recipeRunning()) overrideVfd[3] = true
+            }
             dirty = true
         }
         return buildJsonObject { put("pct", pct); if (fanAuto) put("coolfan", 100) }

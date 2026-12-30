@@ -291,8 +291,13 @@ private fun RecipeEditor(
             SecondaryButton("Smazat", { confirmDelete = true }, enabled = saved, color = C.dangerText)
             SecondaryButton("Duplikovat", { recipe?.let(onDuplicate) }, enabled = recipe != null)
             SecondaryButton("Uložit", { recipe?.let(onSave) }, enabled = recipe != null)
-            SecondaryButton("Nahrát do Portenty", { recipe?.let(onLoad) }, enabled = recipe != null && error == null)
-            PrimaryButton("Spustit předehřev", { recipe?.let(onStart) }, enabled = recipe != null && error == null && canStart, container = C.bt)
+            if (cz.prazicka.Features.RECIPE_START) {
+                SecondaryButton("Nahrát do Portenty", { recipe?.let(onLoad) }, enabled = recipe != null && error == null)
+                PrimaryButton("Spustit předehřev", { recipe?.let(onStart) }, enabled = recipe != null && error == null && canStart, container = C.bt)
+            } else {
+                // verze 0.2: receptury jdou upravovat, ale ne spustit (spec 4.2)
+                Label(cz.prazicka.AppViewModel.RECIPE_START_OFF)
+            }
         }
     }
 

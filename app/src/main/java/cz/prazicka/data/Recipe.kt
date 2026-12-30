@@ -216,10 +216,6 @@ object RecipeValidator {
                     else RecipeError("vfd", "řádek ${i + 1}: míchač a chlazení 0 nebo 10–100 %")
                 }
             }
-            // míchač smí běžet jen se zapnutým chlazením (chladicím ventilátorem) – API 15.4
-            if ((a[3].asDouble() ?: 0.0) > 0.0 && (a[4].asDouble() ?: 0.0) <= 0.0) {
-                return RecipeError("vfd", "řádek ${i + 1}: míchač může běžet jen se zapnutým chlazením")
-            }
         }
 
         val drop = r.obj("drop") ?: return RecipeError("drop", "chybí podmínka vysypání")
@@ -231,9 +227,6 @@ object RecipeValidator {
             val (v, e) = num(cool, k, 0.0, 100.0, "cool.$k")
             if (e != null) return e
             if (!pctOk(v!!, true)) return RecipeError("cool.$k", "cool.$k musí být 0 nebo 10–100 %")
-        }
-        if ((cool["cooler"].asDouble() ?: 0.0) > 0.0 && (cool["coolfan"].asDouble() ?: 0.0) <= 0.0) {
-            return RecipeError("cool", "míchač může běžet jen se zapnutým chlazením")
         }
         return null
     }

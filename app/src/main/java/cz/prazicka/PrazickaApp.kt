@@ -57,8 +57,6 @@ class AppContainer(app: Application) {
         scope.launch {
             settings.settings.collect {
                 recorder.defaultManual = it.recordManual
-                recorder.maillardStart = it.maillardStart
-                recorder.maillardEnd = it.maillardEnd
             }
         }
         connect()

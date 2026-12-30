@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -78,7 +79,7 @@ fun RoastScreen(vm: AppViewModel, go: (Screen) -> Unit) {
     var markMenu by remember { mutableStateOf<cz.prazicka.data.Mark?>(null) }
     val shownMarks = record?.marks ?: liveMarks
     val shownSamples = record?.samples ?: live
-    // celkový čas pražení a stopky (spouští 1. crack, každá další událost je vynuluje)
+    // celkový čas pražení a stopky (od vsypání, každá událost je vynuluje; při předehřevu neběží)
     val clock = RoastAnalysis.clock(shownMarks, shownSamples.lastOrNull()?.t ?: 0.0)
 
     // Rozvržení podle velikosti obrazovky: nic s pevnou šířkou, panely jen s mezemi.
@@ -87,7 +88,7 @@ fun RoastScreen(vm: AppViewModel, go: (Screen) -> Unit) {
         val low = maxHeight < 620.dp
         val gap = if (compact || low) 8.dp else 12.dp
         val valuesW = (maxWidth * 0.22f).coerceIn(190.dp, 290.dp)
-        val bottomH = (maxHeight * 0.3f).coerceIn(176.dp, 236.dp)
+        val bottomH = (maxHeight * 0.34f).coerceIn(196.dp, 260.dp)
         Column(Modifier.fillMaxSize().padding(if (compact) 10.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(gap)) {
             Header(vm, s, link, record != null, preheat, compact, manualCooling, clock)
 
@@ -123,9 +124,9 @@ fun RoastScreen(vm: AppViewModel, go: (Screen) -> Unit) {
             }
 
             Row(Modifier.height(bottomH).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                FlameCard(vm, s, settings.lastManualSp, Modifier.weight(1f).widthIn(max = 380.dp).fillMaxHeight())
-                VfdCard(vm, s, Modifier.weight(1f).widthIn(max = 380.dp).fillMaxHeight())
-                EventsCard(vm, s, connected, (record?.marks ?: liveMarks).map { it.event }, portentaRecipe, manualCooling, settings.useSecondCrack, onManualStart = { showStart = true }, go = go, modifier = Modifier.weight(1.3f).fillMaxHeight())
+                ControlsCard(vm, s, Modifier.weight(1.25f).widthIn(max = 560.dp).fillMaxHeight())
+                CoolingCard(vm, s, Modifier.width(if (compact) 150.dp else 180.dp).fillMaxHeight())
+                EventsCard(vm, s, connected, (record?.marks ?: liveMarks).map { it.event }, portentaRecipe, manualCooling, settings.useSecondCrack, preheat?.phase == cz.prazicka.data.ManualPreheat.Phase.DONE, onManualStart = { showStart = true }, go = go, modifier = Modifier.weight(1.3f).fillMaxHeight())
             }
         }
     }
@@ -213,9 +214,9 @@ private fun Header(vm: AppViewModel, s: Status?, link: LinkState, recording: Boo
                     manualPre?.phase == cz.prazicka.data.ManualPreheat.Phase.HOLD -> "Předehřev – výdrž na ${fmt0(manualPre.target)} °C"
                     manualPre?.phase == cz.prazicka.data.ManualPreheat.Phase.DONE -> "Předehřev hotový – vsyp zrno"
                     roast != null && roast.running -> "Receptura · ${Texts.phase(roast.phase)} · ${Texts.mode(s.ctrl.mode)}"
-                    s.state.heating && s.ctrl.mode == "pid" -> "Teplotu drží PID"
                     s.state == RoasterState.RUNNING && !s.burner.power -> "Plyn vypnutý – pražení běží dál"
-                    s.state.heating && s.ctrl.mode == "manual" -> "Plyn řízen ručně"
+                    s.state.heating && s.ctrl.mode == "pid" -> "Předehřev – teplotu drží PID"
+                    s.state.heating && s.ctrl.mode == "manual" -> "Ruční pražení – plyn, buben a odtah řídíš táhly"
                     s.heatBlocked -> "Ohřev je po restartu zablokovaný"
                     else -> s.state.label
                 },
@@ -231,7 +232,7 @@ private fun Header(vm: AppViewModel, s: Status?, link: LinkState, recording: Boo
                 Text(mmss(preLeft), fontFamily = Mono, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = C.btSoft)
             }
         } else {
-            // celkový čas pražení od vsypání + stopky od 1. cracku (vynulují se každou další událostí)
+            // celkový čas pražení od vsypání + stopky od poslední události (vynuluje je každá událost)
             val total = clock.total ?: t
             Column(horizontalAlignment = Alignment.End) {
                 Text("celkem", color = C.muted, fontSize = 11.sp)
@@ -242,7 +243,7 @@ private fun Header(vm: AppViewModel, s: Status?, link: LinkState, recording: Boo
                     Modifier.clip(RoundedCornerShape(8.dp)).background(C.heatBg).border(1.dp, C.ror, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 2.dp),
                     horizontalAlignment = Alignment.End,
                 ) {
-                    Text("od " + Texts.roastEvent(clock.lapFrom ?: "fc_start"), color = C.ror, fontSize = 11.sp, maxLines = 1)
+                    Text("od " + Texts.roastEvent(clock.lapFrom ?: "charge"), color = C.ror, fontSize = 11.sp, maxLines = 1)
                     Text(mmss(clock.lap), fontFamily = Mono, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = C.ror)
                 }
             }
@@ -351,231 +352,208 @@ private fun ValuesPanel(vm: AppViewModel, s: Status?, modifier: Modifier) {
     }
 }
 
-@Composable
-private fun FlameCard(vm: AppViewModel, s: Status?, lastSp: Double, modifier: Modifier) {
-    val running = s?.state == RoasterState.RUNNING
-    val mode = s?.ctrl?.mode ?: "manual"
-    val recipeRunning = s?.roast?.let { it.phase == "preheat" || it.phase == "roast" } == true
-    val manualGas = running && mode == "manual"
-    var pendingSp by remember { mutableStateOf<Double?>(null) }
-    val shownSp = pendingSp ?: s?.ctrl?.sp ?: lastSp
-    if (pendingSp != null && s?.ctrl?.sp == pendingSp) pendingSp = null
+/** Hodnota táhla po 5 %: pod 10 % jen 0 (je-li povolená), jinak nejméně 10. */
+private fun snap5(v: Float, allowZero: Boolean): Int {
+    val r = (Math.round(v / 5f) * 5).coerceIn(0, 100)
+    return when {
+        r >= 10 -> r
+        allowZero && r < 5 -> 0
+        allowZero -> 10
+        else -> 10
+    }
+}
 
-    Panel(modifier.verticalScroll(rememberScrollState()), border = if (manualGas) C.warn else C.line, padding = 12.dp) {
+/** Další hodnota tlačítkem −/+ (krok 5 %). */
+private fun step5(cur: Int, d: Int, allowZero: Boolean): Int {
+    val base = (Math.round(cur / 5f) * 5)
+    val n = base + d
+    return when {
+        n >= 10 -> n.coerceAtMost(100)
+        d < 0 -> if (allowZero) 0 else 10
+        else -> 10
+    }
+}
+
+/**
+ * Ruční ovládání (verze 0.2, spec 4.1): vodorovná táhla Plyn, Buben, Odtah pod sebou, krok 5 %, tlačítka −/+.
+ * Hodnota se posílá nejvýš 2× za sekundu a po puštění vždy poslední (API 3.2).
+ */
+@Composable
+private fun ControlsCard(vm: AppViewModel, s: Status?, modifier: Modifier) {
+    val running = s?.state == RoasterState.RUNNING
+    val heating = s?.state?.heating == true
+    val canVfd = s != null && (s.state == RoasterState.READY || s.state == RoasterState.RUNNING)
+    val gasOff = vm.canGasOff
+    val burnerOff = running && s?.burner?.power == false
+    val auto = running && s?.ctrl?.mode != "manual"
+    Panel(modifier.verticalScroll(rememberScrollState()), padding = 12.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            SectionTitle("Plamen")
-            Spacer1()
-            val (ml, mbg, mfg) = when {
-                !running -> Triple("Nehoří", C.surface2, C.muted)
-                mode == "pid" -> Triple("Teplota (PID)", C.heatBg, C.btSoft)
-                mode == "recipe" -> Triple("Receptura", C.heatBg, C.btSoft)
-                else -> Triple("Ručně", C.warnBg, C.warnText)
-            }
-            Chip(ml, mfg, mbg)
-        }
-        if (manualGas) {
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(C.warnBg).border(1.dp, C.warn, RoundedCornerShape(10.dp)).padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text("Plyn řídíš ručně", color = C.warnText, fontWeight = FontWeight.Bold)
-                if (s?.roast?.let { it.phase == "preheat" || it.phase == "roast" } == true) {
-                    PrimaryButton("Zpět na recepturu", { vm.modeSet("recipe") }, Modifier.fillMaxWidth(), container = C.bt)
-                } else {
-                    PrimaryButton("Řídit teplotou ${fmt0(shownSp)} °C", { vm.followTemperature() }, Modifier.fillMaxWidth(), container = C.bt)
-                }
-            }
-        } else {
-            val canSet = !recipeRunning && s != null && mode != "recipe"
-            Row {
-                Label("Cílová teplota zrna")
-                Spacer1()
-                Label(
-                    when {
-                        recipeRunning || mode == "recipe" -> "řídí křivka receptury"
-                        running && mode == "pid" -> "PID ji drží"
-                        else -> "nastavíš při spuštění"
-                    }
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                fun change(d: Double) {
-                    val v = (shownSp + d).coerceIn(50.0, 260.0)
-                    pendingSp = v
-                    vm.spSet(v)
-                }
-                StepBtn("−5", canSet && running) { change(-5.0) }
-                Box(
-                    Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(10.dp)).background(C.bg)
-                        .border(1.dp, if (canSet && running) C.bt else C.line, RoundedCornerShape(10.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val v = if (recipeRunning || mode == "recipe") s?.ctrl?.sp else shownSp
-                    Text("${fmt0(v)} °C", fontFamily = Mono, fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = if (canSet && running) C.bt else C.muted)
-                }
-                StepBtn("+5", canSet && running) { change(5.0) }
-            }
-        }
-        // plyn: posunutí přepne na ruční plyn (API: gas_set → manual); až na 0 = vypnout plyn (API 15.2, cap gas_off)
-        val gasOff = vm.canGasOff
-        val minGas = if (gasOff) 0f else 10f
-        val burnerOff = running && s?.burner?.power == false
-        var dragging by remember { mutableStateOf(false) }
-        var local by remember { mutableFloatStateOf(30f) }
-        val actual = if (burnerOff) 0f else (s?.burner?.gas ?: 10.0).toFloat().coerceIn(minGas, 100f)
-        val shown = if (dragging) local else actual
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Plyn ", color = C.muted, fontSize = 12.sp)
-            Text(
-                when {
-                    dragging && shown < 5f && gasOff -> "VYP"
-                    burnerOff && !dragging -> "VYP"
-                    s?.burner?.power == true || dragging -> "${shown.toInt()} %"
-                    else -> "—"
-                },
-                fontFamily = Mono, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
-                color = if (burnerOff || (dragging && shown < 5f && gasOff)) C.dangerText else C.text,
-            )
+            SectionTitle("Ovládání")
             Spacer1()
             Label(
                 when {
-                    burnerOff -> "plyn vypnutý – posunutím nahoru se znovu zapálí"
-                    manualGas -> if (gasOff) "řídíš ty · úplně vlevo = vypnout" else "řídíš ty"
-                    running -> "posunutím přepneš na ručně"
+                    burnerOff -> "plyn vypnutý – pražení běží dál"
+                    auto -> "předehřev drží PID · posunutím plynu převezmeš ručně"
+                    running -> if (gasOff) "ručně · plyn úplně vlevo = vypnout" else "ručně"
                     else -> ""
                 },
+                color = if (burnerOff) C.dangerText else C.muted,
             )
         }
-        Slider(
-            value = shown,
-            onValueChange = { dragging = true; local = if (gasOff && it < 5f) 0f else it.coerceAtLeast(10f); vm.setGas(local.toDouble()) },
-            onValueChangeFinished = { vm.setGas(local.toDouble()); dragging = false },
-            valueRange = minGas..100f,
+        val gasActual = if (burnerOff) 0 else Math.round((s?.burner?.gas ?: 0.0).toFloat())
+        ControlSlider(
+            label = "Plyn",
+            actual = gasActual,
+            valueText = { v -> if (!running && !burnerOff) "—" else if (v == 0) "VYP" else "$v %" },
+            sub = null,
+            allowZero = gasOff,
             enabled = running,
-            colors = SliderDefaults.colors(
-                thumbColor = if (manualGas) C.warnText else C.muted,
-                activeTrackColor = if (manualGas) C.warn else C.gas,
-                inactiveTrackColor = C.surface3,
-            ),
+            accent = if (auto) C.muted else C.gas,
+            onSet = { v -> vm.setGas(v.toDouble()) },
         )
+        for (i in 0..1) {
+            val v = s?.vfd?.getOrNull(i)
+            ControlSlider(
+                label = Texts.vfdNames[i],
+                actual = Math.round((v?.cmd ?: 0.0).toFloat()),
+                valueText = { x -> if (x == 0) "STOP" else "$x %" },
+                sub = when {
+                    v == null -> null
+                    v.pct == null -> "neodpovídá"
+                    else -> "skut. ${fmt0(v.pct)} %" + (v.rpm?.let { " · ${fmt0(it)} ot/min" } ?: "")
+                },
+                subDanger = v != null && v.pct == null,
+                allowZero = !heating,
+                enabled = canVfd,
+                accent = C.text,
+                onSet = { x -> vm.setVfdSlider(i, x) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ControlSlider(
+    label: String,
+    actual: Int,
+    valueText: (Int) -> String,
+    sub: String?,
+    allowZero: Boolean,
+    enabled: Boolean,
+    accent: Color,
+    onSet: (Int) -> Unit,
+    subDanger: Boolean = false,
+) {
+    // hodnota, kterou obsluha právě nastavila, se ukazuje, dokud ji nepotvrdí status (nejvýš 2 s)
+    var local by remember { mutableIntStateOf(actual) }
+    var touchedAt by remember { mutableLongStateOf(0L) }
+    val recent = System.currentTimeMillis() - touchedAt < 2000 && local != actual
+    val shown = if (recent) local else actual
+    val min = if (allowZero) 0 else 10
+    fun set(v: Int) { local = v; touchedAt = System.currentTimeMillis(); onSet(v) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.width(92.dp)) {
+            Text(label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1)
+            Text(
+                valueText(shown), fontFamily = Mono, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                color = if (enabled && shown == 0 && label == "Plyn") C.dangerText else if (enabled) C.text else C.muted,
+            )
+        }
+        StepBtn("−", enabled) { set(step5(shown, -5, allowZero)) }
+        Column(Modifier.weight(1f)) {
+            Slider(
+                value = shown.toFloat().coerceIn(min.toFloat(), 100f),
+                onValueChange = { v -> val x = snap5(v, allowZero); if (x != local || !recent) set(x) },
+                onValueChangeFinished = { onSet(local) },
+                valueRange = min.toFloat()..100f,
+                steps = (100 - min) / 5 - 1,
+                enabled = enabled,
+                modifier = Modifier.height(34.dp),
+                colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = C.surface3),
+            )
+            if (sub != null) Text(sub, color = if (subDanger) C.dangerText else C.muted, fontSize = 11.sp, maxLines = 1)
+        }
+        StepBtn("+", enabled) { set(step5(shown, 5, allowZero)) }
     }
 }
 
 @Composable
 private fun StepBtn(text: String, enabled: Boolean, onClick: () -> Unit) {
     Box(
-        Modifier.width(42.dp).height(52.dp).clip(RoundedCornerShape(10.dp)).background(C.surface2)
+        Modifier.width(44.dp).height(44.dp).clip(RoundedCornerShape(10.dp)).background(C.surface2)
             .border(1.dp, C.line, RoundedCornerShape(10.dp)).clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Text(text, color = if (enabled) C.text else C.disabled, fontWeight = FontWeight.Bold) }
+    ) { Text(text, color = if (enabled) C.text else C.disabled, fontWeight = FontWeight.Bold, fontSize = 20.sp) }
 }
 
+/** Míchač a Chlazení: samostatné, spuštění míchače zapne i chlazení (API 15.4). */
 @Composable
-private fun VfdCard(vm: AppViewModel, s: Status?, modifier: Modifier) {
+private fun CoolingCard(vm: AppViewModel, s: Status?, modifier: Modifier) {
     var edit by remember { mutableStateOf<Int?>(null) }
-    val heating = s?.state?.heating == true
-    val canSet = s != null && (s.state == RoasterState.READY || s.state == RoasterState.RUNNING)
     Panel(modifier.verticalScroll(rememberScrollState()), padding = 12.dp) {
-        SectionTitle("Měniče")
-        // buben a odtah: posuvníky (za ohřevu nejméně 10 %, nesmí stát)
-        for (i in 0..1) VfdSlider(vm, s, i, canSet, heating)
-        // míchač a chlazení: spřažené, klepnutím nastavit
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (i in 2..3) {
-                val v = s?.vfd?.getOrNull(i)
-                val pct = v?.pct
-                Column(
-                    Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(C.surface2)
-                        .border(1.dp, C.line, RoundedCornerShape(10.dp)).clickable(enabled = s != null) { edit = i }.padding(horizontal = 10.dp, vertical = 6.dp),
-                ) {
-                    Text(Texts.vfdNames[i], fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                    Text(
-                        when {
-                            v == null -> "—"
-                            pct == null -> "neodpovídá"
-                            pct < 1.0 && (v.cmd ?: 0.0) <= 0.0 -> "stojí"
-                            else -> fmt0(pct) + " %"
-                        },
-                        fontFamily = Mono, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                        color = if (v != null && pct == null) C.dangerText else C.text,
-                    )
-                }
+        SectionTitle("Chlazení")
+        for (i in listOf(3, 2)) {
+            val v = s?.vfd?.getOrNull(i)
+            val pct = v?.pct
+            val cmd = v?.cmd ?: 0.0
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (cmd > 0) C.coolBg else C.surface2)
+                    .border(1.dp, C.line, RoundedCornerShape(10.dp)).clickable(enabled = s != null) { edit = i }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            ) {
+                Text(Texts.vfdNames[i], fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Text(
+                    when {
+                        v == null -> "—"
+                        pct == null -> "neodpovídá"
+                        cmd <= 0.0 -> "stojí"
+                        else -> "${fmt0(cmd)} % · skut. ${fmt0(pct)} %"
+                    },
+                    fontFamily = Mono, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    color = if (v != null && pct == null) C.dangerText else C.text,
+                )
             }
         }
+        Label("Klepnutím nastavit")
     }
     edit?.let { i ->
-        VfdDialog(i, s?.vfd?.getOrNull(i)?.cmd ?: 0.0, false, onSet = { vm.setVfd(i, it); edit = null }, onClose = { edit = null })
+        VfdDialog(i, s?.vfd?.getOrNull(i)?.cmd ?: 0.0, onSet = { vm.setVfd(i, it); edit = null }, onClose = { edit = null })
     }
 }
 
-/** Posuvník bubnu nebo odtahu: hodnota se posílá nejvýš 2× za sekundu (API 3.2). */
 @Composable
-private fun VfdSlider(vm: AppViewModel, s: Status?, i: Int, canSet: Boolean, heating: Boolean) {
-    val v = s?.vfd?.getOrNull(i)
-    val override = s?.roast?.overrideVfd?.getOrNull(i) == true
-    var dragging by remember { mutableStateOf(false) }
-    var local by remember { mutableFloatStateOf(0f) }
-    val min = if (heating) 10f else 0f
-    val shown = if (dragging) local else (v?.cmd ?: 0.0).toFloat().coerceIn(0f, 100f)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(Texts.vfdNames[i], fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-        if (override) Text("  ručně", color = C.warn, fontSize = 11.sp)
-        Spacer1()
-        Text(
-            if (shown < 1f) "STOP" else "${shown.toInt()} %",
-            fontFamily = Mono, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-        )
-        Text(
-            "  " + when {
-                v == null -> ""
-                v.pct == null -> "neodpovídá"
-                else -> "skut. ${fmt0(v.pct)} %" + (v.rpm?.let { " · ${fmt0(it)} ot/min" } ?: "")
-            },
-            color = if (v != null && v.pct == null) C.dangerText else C.muted, fontSize = 11.sp, maxLines = 1,
-        )
-    }
-    Slider(
-        value = shown.coerceAtLeast(min),
-        onValueChange = {
-            dragging = true
-            local = if (!heating && it < 5f) 0f else it.coerceAtLeast(10f)
-            vm.setVfdSlider(i, local.toInt())
-        },
-        onValueChangeFinished = { vm.setVfdSlider(i, local.toInt()); dragging = false },
-        valueRange = min..100f,
-        enabled = canSet,
-        modifier = Modifier.height(36.dp),
-        colors = SliderDefaults.colors(thumbColor = C.text, activeTrackColor = C.gas, inactiveTrackColor = C.surface3),
-    )
-}
-
-@Composable
-private fun VfdDialog(i: Int, current: Double, noStop: Boolean, onSet: (Int) -> Unit, onClose: () -> Unit) {
-    var v by remember { mutableFloatStateOf(current.toFloat().coerceIn(0f, 100f)) }
+private fun VfdDialog(i: Int, current: Double, onSet: (Int) -> Unit, onClose: () -> Unit) {
+    var v by remember { mutableIntStateOf(snap5(current.toFloat(), true)) }
     AlertDialog(
         onDismissRequest = onClose,
         containerColor = C.surface,
         title = { Text(Texts.vfdNames[i]) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(if (v < 10f) "STOP" else "${v.toInt()} %", fontFamily = Mono, fontSize = 32.sp, fontWeight = FontWeight.SemiBold)
-                Slider(value = v, onValueChange = { v = if (it < 5f) 0f else it.coerceAtLeast(10f) }, valueRange = 0f..100f)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StepBtn("−", true) { v = step5(v, -5, true) }
+                    Text(if (v == 0) "STOP" else "$v %", fontFamily = Mono, fontSize = 32.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
+                    StepBtn("+", true) { v = step5(v, 5, true) }
+                }
+                Slider(value = v.toFloat(), onValueChange = { v = snap5(it, true) }, valueRange = 0f..100f, steps = 19)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(0, 10, 30, 50, 80, 100).forEach { q ->
-                        SecondaryButton(if (q == 0) "STOP" else "$q", { v = q.toFloat() }, Modifier.weight(1f), height = 40.dp)
+                    listOf(0, 30, 50, 80, 100).forEach { q ->
+                        SecondaryButton(if (q == 0) "STOP" else "$q", { v = q }, Modifier.weight(1f), height = 40.dp)
                     }
                 }
-                if (noStop) Text("Za ohřevu se buben a odtah nesmí zastavit – STOP Portenta neprovede.", color = C.warnText, fontSize = 12.sp)
-                if (i == 2) Text("Míchač běží jen se zapnutým chlazením – když chlazení stojí, zapne se na 100 %.", color = C.muted, fontSize = 12.sp)
-                if (i == 3) Text("Vypnutí chlazení zastaví i míchač.", color = C.muted, fontSize = 12.sp)
+                if (i == 2) Text("Spuštění míchače zapne i chlazení na 100 %, když stojí.", color = C.muted, fontSize = 12.sp)
+                if (i == 3) Text("Chlazení i míchač mohou běžet každý zvlášť – vypnutí chlazení míchač nezastaví.", color = C.muted, fontSize = 12.sp)
             }
         },
-        confirmButton = { TextButton(onClick = { onSet(v.toInt()) }) { Text("Nastavit", color = C.bt, fontWeight = FontWeight.Bold) } },
+        confirmButton = { TextButton(onClick = { onSet(v) }) { Text("Nastavit", color = C.bt, fontWeight = FontWeight.Bold) } },
         dismissButton = { TextButton(onClick = onClose) { Text("Zrušit", color = C.muted) } },
     )
 }
 
-private val markEvents = listOf("charge" to "Vsypání", "tp" to "Obrat", "fc_start" to "1. crack", "fc_end" to "1. crack konec", "sc_start" to "2. crack", "drop" to "Vysypání")
+private val markEvents = listOf(
+    "charge" to "Vsypání", "tp" to "Obrat", "maillard" to "Maillard", "maillard_end" to "Konec Maillarda",
+    "fc_start" to "1. crack", "fc_end" to "Konec 1. cracku", "sc_start" to "2. crack", "drop" to "Vysypání",
+)
 
 @Composable
 private fun EventsCard(
@@ -586,6 +564,7 @@ private fun EventsCard(
     portentaRecipe: Recipe?,
     manualCooling: Boolean,
     useSecondCrack: Boolean,
+    preheatDone: Boolean,
     onManualStart: () -> Unit,
     go: (Screen) -> Unit,
     modifier: Modifier,
@@ -619,34 +598,37 @@ private fun EventsCard(
                 PrimaryButton("Odblokovat ohřev", { vm.heatStop() }, Modifier.fillMaxWidth(), container = C.warn)
             }
             coolingManual -> {
-                Text("Chlazení po ručním pražení. Hořák je vypnutý, míchač a ventilátor běží, buben a odtah také.", color = C.sp)
+                Text("Chlazení po pražení. Hořák je vypnutý, chlazení a míchač běží, buben a odtah také.", color = C.sp)
                 Text("Chlazení řídí aplikace – při výpadku spojení ho Portenta po 15 s zastaví.", color = C.muted, fontSize = 12.sp)
-                PrimaryButton("Ukončit chlazení", { vm.endManualCooling() }, Modifier.fillMaxWidth())
+                PrimaryButton("Konec chlazení", { vm.endManualCooling() }, Modifier.fillMaxWidth())
             }
             roast?.phase == "cooling" -> {
-                Text("Chlazení podle receptury. Míchač a ventilátor běží, hořák je vypnutý.", color = C.sp)
-                PrimaryButton("Ukončit chlazení", { vm.recipeEnd() }, Modifier.fillMaxWidth())
+                Text("Chlazení podle receptury. Chlazení a míchač běží, hořák je vypnutý.", color = C.sp)
+                PrimaryButton("Konec chlazení", { vm.recipeEnd() }, Modifier.fillMaxWidth())
             }
             idle -> {
                 val ready = s?.state == RoasterState.READY
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BigAction("Ruční pražení", "teplotu drží PID", C.bt, C.bg, ready, Modifier.weight(1f), onManualStart)
-                    val loaded = roast?.phase == "loaded" && portentaRecipe != null
-                    BigAction(
-                        "Receptura",
-                        if (loaded) "${roast?.recipe} · nahraná" else "vybrat v knihovně",
-                        C.surface3, C.text, ready || !loaded, Modifier.weight(1f),
-                    ) { if (loaded && ready) vm.recipeStart(portentaRecipe!!) else go(Screen.Recipes) }
+                    BigAction("Spustit pražení", "předehřev drží PID, od vsypání ručně", C.bt, C.bg, ready, Modifier.weight(1f), onManualStart)
+                    if (cz.prazicka.Features.RECIPE_START) {
+                        val loaded = roast?.phase == "loaded" && portentaRecipe != null
+                        BigAction(
+                            "Receptura",
+                            if (loaded) "${roast?.recipe} · nahraná" else "vybrat v knihovně",
+                            C.surface3, C.text, ready || !loaded, Modifier.weight(0.7f),
+                        ) { if (loaded && ready) vm.recipeStart(portentaRecipe!!) else go(Screen.Recipes) }
+                    }
                 }
                 if (!ready && s != null) Text("Spustit jde jen ve stavu Připraveno (teď: ${s.state.label}).", color = C.muted, fontSize = 12.sp)
             }
             else -> {
-                // 2. crack jde v Nastavení vypnout; obrat zapisuje aplikace i sama
+                // vše zapisuje obsluha (verze 0.2 nic nezapisuje sama); 2. crack jde v Nastavení skrýt
+                val charged = doneMarks.contains("charge")
                 val items = markEvents.filter { it.first != "sc_start" || useSecondCrack }.map { (k, l) -> Triple(k, l, doneMarks.contains(k)) }
                 val buttons: List<@Composable (Modifier) -> Unit> = items.map { (key, label, done) ->
                     { m: Modifier ->
-                        val hot = key == "charge" && roast?.chargeReady == true || key == "drop" && roast?.dropReady == true
-                        MarkButton(label, if (done) "✓" else "", done, hot, m) {
+                        val hot = key == "charge" && (roast?.chargeReady == true || preheatDone)
+                        MarkButton(label, if (done) "✓" else "", done, hot, m, enabled = key == "charge" || charged) {
                             if (key == "drop") confirmDrop = true else vm.roastMark(key)
                         }
                     }
@@ -654,10 +636,11 @@ private fun EventsCard(
                     { m: Modifier -> MarkButton("Poznámka", "", false, false, m) { noteOpen = true } },
                     { m: Modifier -> MarkButton("Smazat značku", "poslední", false, false, m) { vm.removeLastMark() } },
                 )
+                val cols = (buttons.size + 1) / 2
                 for (row in 0..1) {
-                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (col in 0..3) {
-                            val idx = row * 4 + col
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (col in 0 until cols) {
+                            val idx = row * cols + col
                             if (idx < buttons.size) buttons[idx](Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
                         }
                     }
@@ -675,7 +658,7 @@ private fun EventsCard(
             text = {
                 Text(
                     if (recipe) "Portenta vypne hořák a spustí chlazení podle receptury."
-                    else "Hořák se vypne a pražení skončí. Míchač a chladicí ventilátor se rozjedou, buben a odtah poběží dál. Chlazení ukončíš tlačítkem.",
+                    else "Hořák se vypne a pražení skončí. Chlazení a míchač se rozjedou, buben a odtah poběží dál. Chlazení ukončíš tlačítkem Konec chlazení.",
                 )
             },
             confirmButton = { TextButton(onClick = { confirmDrop = false; vm.roastMark("drop") }) { Text("Vysypáno", color = C.bt, fontWeight = FontWeight.Bold) } },
@@ -709,16 +692,16 @@ private fun BigAction(title: String, sub: String, bg: Color, fg: Color, enabled:
 }
 
 @Composable
-private fun MarkButton(label: String, sub: String, done: Boolean, hot: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val bg = when { hot -> C.bt; done -> C.surface2; else -> C.surface3 }
-    val fg = when { hot -> C.bg; done -> C.muted; else -> C.text }
+private fun MarkButton(label: String, sub: String, done: Boolean, hot: Boolean, modifier: Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val bg = when { hot -> C.bt; done || !enabled -> C.surface2; else -> C.surface3 }
+    val fg = when { hot -> C.bg; !enabled -> C.disabled; done -> C.muted; else -> C.text }
     Column(
         modifier.fillMaxHeight().clip(RoundedCornerShape(10.dp)).background(bg)
-            .border(1.dp, if (hot) C.bt else C.line, RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(4.dp),
+            .border(1.dp, if (hot) C.bt else C.line, RoundedCornerShape(10.dp)).clickable(enabled = enabled, onClick = onClick).padding(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(label, color = fg, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, textAlign = TextAlign.Center, maxLines = 2)
+        Text(label, color = fg, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, textAlign = TextAlign.Center, maxLines = 2)
         if (sub.isNotEmpty()) Text(sub, color = fg, fontSize = 11.sp, fontFamily = Mono)
     }
 }
@@ -729,14 +712,14 @@ private fun StartManualDialog(lastSp: Double, lastPreheatMin: Int, recordDefault
     var rec by remember { mutableStateOf(recordDefault) }
     var pre by remember { mutableIntStateOf(lastPreheatMin.coerceIn(0, 60)) }
     Modal(border = C.bt, width = 580.dp) {
-        Text("Ruční pražení", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Text("Spustit pražení", fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text(
-            if (pidAvailable) "Po zapálení drží teplotu zrna PID. Cíl můžeš kdykoli měnit, posunutím plynu převezmeš řízení ručně."
+            if (pidAvailable) "Po zapálení drží teplotu předehřevu PID. Vsypáním přejdeš na úplně ruční pražení – plyn, buben a odtah řídíš táhly."
             else "Firmware zatím neumí PID – pražení začne s ručním plynem.",
             color = C.muted,
         )
         if (pidAvailable) {
-            Label("Cílová teplota zrna", size = 13.sp)
+            Label("Teplota předehřevu (zrno)", size = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 listOf(-5.0, -1.0).forEach { d -> BigStep(if (d == -5.0) "−5" else "−1") { sp = (sp + d).coerceIn(50.0, 260.0) } }
                 Box(
@@ -745,7 +728,7 @@ private fun StartManualDialog(lastSp: Double, lastPreheatMin: Int, recordDefault
                 ) { Text("${fmt0(sp)} °C", fontFamily = Mono, fontSize = 34.sp, fontWeight = FontWeight.SemiBold, color = C.bt) }
                 listOf(1.0, 5.0).forEach { d -> BigStep(if (d == 5.0) "+5" else "+1") { sp = (sp + d).coerceIn(50.0, 260.0) } }
             }
-            Label("Předehřev – výdrž na cílové teplotě (prohřátí bubnu)", size = 13.sp)
+            Label("Předehřev – výdrž na teplotě (prohřátí bubnu)", size = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 BigStep("−1") { pre = (pre - 1).coerceIn(0, 60) }
                 Box(

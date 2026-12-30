@@ -4,7 +4,7 @@ import kotlin.math.abs
 
 /**
  * Výpočty z průběhu pražení, které dělá aplikace (Portenta posílá jen RoR zrna):
- * RoR odtahu, předpověď teploty zrna, automatické značky (obrat, Maillard), stopky.
+ * RoR odtahu, předpověď teploty zrna, stopky a délky úseků mezi událostmi.
  * Čistý Kotlin – testuje se bez Androidu.
  */
 object RoastAnalysis {
@@ -54,74 +54,47 @@ object RoastAnalysis {
     }
 
     /**
-     * Nové automatické značky, které podle průběhu ještě chybí (vše po vsypání, před vysypáním):
-     * - `tp` obrat – nejnižší teplota zrna po vsypání, zapíše se, až teplota stoupne o 1 °C nad minimum,
-     * - `maillard` – zrno po obratu dosáhlo [maillardStart],
-     * - `maillard_end` – zrno dosáhlo [maillardEnd], nebo 1. crack přišel dřív.
+     * Události, které dělí pražení na úseky: stopky běží od Vsypání a každá další z nich je vynuluje (verze 0.2).
+     * Poznámka ani značky předehřevu stopky nenulují.
      */
-    fun autoMarks(samples: List<Sample>, marks: List<Mark>, maillardStart: Double, maillardEnd: Double): List<Mark> {
-        val charge = marks.firstOrNull { it.event == "charge" }?.t ?: return emptyList()
-        if (marks.any { it.event == "drop" }) return emptyList()
-        val after = samples.filter { it.t >= charge && it.bt != null }
-        val last = after.lastOrNull() ?: return emptyList()
-        val out = ArrayList<Mark>()
-
-        var tp = marks.firstOrNull { it.event == "tp" }
-        if (tp == null && last.t - charge >= 20.0) {
-            val min = after.minByOrNull { it.bt!! }!!
-            if (min.t > charge + 5.0 && last.bt!! >= min.bt!! + 1.0) {
-                tp = Mark("tp", min.t, min.bt)
-                out.add(tp)
-            }
-        }
-
-        var ms = marks.firstOrNull { it.event == "maillard" }
-        if (ms == null && (tp != null || last.t - charge >= 180.0)) {
-            val from = tp?.t ?: charge
-            after.firstOrNull { it.t >= from && it.bt!! >= maillardStart }?.let {
-                ms = Mark("maillard", it.t, it.bt)
-                out.add(ms!!)
-            }
-        }
-
-        val m = ms
-        if (m != null && marks.none { it.event == "maillard_end" }) {
-            val byTemp = after.firstOrNull { it.t > m.t && it.bt!! >= maillardEnd }
-            val fc = marks.firstOrNull { it.event == "fc_start" && it.t > m.t }
-            val end = when {
-                byTemp != null && fc != null -> if (byTemp.t <= fc.t) Mark("maillard_end", byTemp.t, byTemp.bt) else Mark("maillard_end", fc.t, fc.bt)
-                byTemp != null -> Mark("maillard_end", byTemp.t, byTemp.bt)
-                fc != null -> Mark("maillard_end", fc.t, fc.bt)
-                else -> null
-            }
-            end?.let { out.add(it) }
-        }
-        return out
-    }
-
-    /** Stopky: události, od kterých se počítá (spouští je 1. crack, každá další je vynuluje). */
-    val lapEvents = setOf("fc_start", "fc_end", "sc_start", "drop")
+    val lapEvents = setOf("charge", "tp", "maillard", "maillard_end", "fc_start", "fc_end", "sc_start", "drop")
 
     data class Clock(
         /** Celkový čas pražení od vsypání (s), null před vsypáním. */
         val total: Double?,
-        /** Stopky od poslední události po 1. cracku (s), null před 1. crackem. */
+        /** Stopky od poslední události (s), null před vsypáním. */
         val lap: Double?,
         /** Událost, od které stopky běží. */
         val lapFrom: String?,
     )
 
-    /** Čas pražení a stopky v čase [now]; po vysypání se oboje zastaví. */
-    fun clock(marks: List<Mark>, now: Double): Clock {
-        val charge = marks.firstOrNull { it.event == "charge" }?.t ?: return Clock(null, null, null)
-        val drop = marks.firstOrNull { it.event == "drop" && it.t >= charge }?.t
-        val end = drop ?: now
-        val fc = marks.firstOrNull { it.event == "fc_start" && it.t >= charge } ?: return Clock(end - charge, null, null)
-        val last = marks.filter { it.event in lapEvents && it.t >= fc.t && it.t <= end }.maxByOrNull { it.t } ?: fc
-        // vysypání stopky zastaví – ukazují čas od poslední události před vysypáním
-        val from = if (last.event == "drop") marks.filter { it.event in lapEvents && it.event != "drop" && it.t >= fc.t && it.t <= end }.maxByOrNull { it.t } ?: fc else last
-        return Clock(end - charge, (end - from.t).coerceAtLeast(0.0), from.event)
+    /** Úsek mezi dvěma po sobě jdoucími událostmi (od vsypání do vysypání). */
+    data class Segment(val from: Mark, val to: Mark) {
+        val duration: Double get() = to.t - from.t
     }
+
+    /** Události od vsypání do vysypání v časovém pořadí (každá jen poprvé). */
+    private fun lapMarks(marks: List<Mark>): List<Mark> {
+        val charge = marks.firstOrNull { it.event == "charge" } ?: return emptyList()
+        val drop = marks.firstOrNull { it.event == "drop" && it.t >= charge.t }
+        return marks.filter { it.event in lapEvents && it.t >= charge.t && (drop == null || it.t <= drop.t) }
+            .sortedBy { it.t }
+            .distinctBy { it.event }
+    }
+
+    /** Čas pražení a stopky v čase [now]. Před vsypáním (předehřev) neběží nic, po vysypání se oboje zastaví. */
+    fun clock(marks: List<Mark>, now: Double): Clock {
+        val lm = lapMarks(marks)
+        val charge = lm.firstOrNull() ?: return Clock(null, null, null)
+        val drop = lm.lastOrNull()?.takeIf { it.event == "drop" }
+        val end = drop?.t ?: now
+        // po vysypání ukazují stopky délku posledního úseku před vysypáním
+        val from = lm.lastOrNull { it.event != "drop" && it.t <= end } ?: charge
+        return Clock((end - charge.t).coerceAtLeast(0.0), (end - from.t).coerceAtLeast(0.0), from.event)
+    }
+
+    /** Úseky mezi událostmi – jejich délky se vypisují do grafu. */
+    fun segments(marks: List<Mark>): List<Segment> = lapMarks(marks).zipWithNext { a, b -> Segment(a, b) }
 
     /** Najde v seznamu značku odpovídající [m] (stejná událost, nejbližší čas do [tol] s). */
     fun find(marks: List<Mark>, m: Mark, offset: Double = 0.0, tol: Double = 2.0): Mark? =

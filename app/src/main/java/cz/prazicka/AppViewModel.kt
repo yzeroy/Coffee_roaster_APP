@@ -14,7 +14,10 @@ import cz.prazicka.data.Updater
 import cz.prazicka.net.Discovery
 import cz.prazicka.net.DiscoveryResult
 import cz.prazicka.net.PortentaClient
+import cz.prazicka.data.RoastAnalysis
+import cz.prazicka.protocol.RoasterState
 import cz.prazicka.protocol.Texts
+import cz.prazicka.protocol.fmt0
 import cz.prazicka.protocol.r1
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -118,17 +121,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Měnič. Míchač a chlazení (chladicí ventilátor) jsou spřažené: míchač běží jen se zapnutým chlazením
-     * (spuštění míchače zapne i chlazení, vypnutí chlazení zastaví i míchač) – API 15.4.
+     * Měnič. Míchač a chlazení (chladicí ventilátor) jsou samostatné, jediná vazba: spuštění míchače
+     * spustí i chlazení na 100 %, když stojí (API 15.4). Hlídá to Portenta; aplikace pošle chlazení
+     * sama předem, aby vazba platila i se starším firmwarem. Vypnutí chlazení míchač nezastaví.
      */
     fun setVfd(i: Int, pct: Int) = viewModelScope.launch {
         val cmdOf = { k: Int -> status.value?.vfd?.getOrNull(k)?.cmd ?: 0.0 }
-        if (i == 2 && pct > 0 && cmdOf(3) <= 0.0) {
+        if (i == 2 && pct > 0 && cmdOf(2) <= 0.0 && cmdOf(3) <= 0.0) {
             val f = client.command("vfd_set") { put("vfd", 3); put("pct", 100) }
-            if (!f.ok) { toast(Texts.err(f.err, f.msg)); return@launch }
-        }
-        if (i == 3 && pct <= 0 && cmdOf(2) > 0.0) {
-            client.command("vfd_set") { put("vfd", 2); put("pct", 0) }
+            if (!f.ok) toast("Chlazení: ${Texts.err(f.err, f.msg)}")
         }
         val r = client.command("vfd_set") { put("vfd", i); put("pct", pct) }
         if (!r.ok) toast(Texts.err(r.err, r.msg))
@@ -191,8 +192,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         c.recorder.startManualCooling()
         val r = client.command("heat_stop")
         if (!r.ok) { toast(Texts.err(r.err, r.msg)); return@launch }
-        // nejdřív chlazení, pak míchač (míchač smí běžet jen s chlazením)
-        for ((i, pct) in listOf(3 to st.manualCoolfan.coerceAtLeast(if (st.manualCooler > 0) 10 else 0), 2 to st.manualCooler)) {
+        // nejdřív chlazení, pak míchač (spuštění míchače by chlazení zapnulo na 100 %, API 15.4)
+        for ((i, pct) in listOf(3 to st.manualCoolfan, 2 to st.manualCooler)) {
             val a = client.command("vfd_set") { put("vfd", i); put("pct", pct) }
             if (!a.ok) toast("${Texts.vfdNames[i]}: ${Texts.err(a.err, a.msg)}")
         }
@@ -224,12 +225,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun modeSet(m: String) = cmd("mode_set") { put("mode", m) }
     fun spSet(v: Double) = cmd("sp_set") { put("bt", r1(v)) }
 
-    /** Značka pražení: při receptuře přes Portentu, bez receptury jen do záznamu. */
+    /** Značky, které zná jen aplikace (Portenta je nezná ani při receptuře). */
+    private val localOnlyMarks = setOf("tp", "maillard", "maillard_end")
+
+    /**
+     * Plyn pro ruční pražení po vsypání (verze 0.2, spec 4.1, API 15.5). Výchozí „jako automat těsně
+     * před vsypáním“ (poslední výstup PID), nebo pevná hodnota z Nastavení. Null = nic neposílat
+     * (hořák nehoří). Logika je schválně na jednom místě – v dalších verzích se může změnit.
+     */
+    private fun gasAfterCharge(st: cz.prazicka.data.AppSettings, s: cz.prazicka.protocol.Status): Double? {
+        if (s.state != RoasterState.RUNNING || !s.burner.power) return null
+        val v = when (st.gasAfterCharge) {
+            "fixed" -> st.gasAfterChargePct.toDouble()
+            else -> s.ctrl.out ?: s.burner.gas ?: st.gasAfterChargePct.toDouble()
+        }
+        return r1(v.coerceIn(10.0, 100.0))
+    }
+
+    /** Vsypání = konec předehřevu: od teď vše ručně, aplikace převezme plyn jedním `gas_set`. */
+    private fun takeOverGas() {
+        val s = status.value ?: return
+        if (s.ctrl.mode == "manual" && s.state == RoasterState.RUNNING) return
+        val v = gasAfterCharge(settings.value, s) ?: return
+        viewModelScope.launch {
+            val r = client.command("gas_set") { put("pct", v) }
+            if (!r.ok) toast("Plyn po vsypání: ${Texts.err(r.err, r.msg)}")
+            else toast("Vsypáno – plyn ${fmt0(v)} %, dál řídíš ručně")
+        }
+    }
+
+    /** Značka pražení: při receptuře přes Portentu, bez receptury jen do záznamu. Každá událost jen jednou. */
     fun roastMark(event: String) {
         val roast = status.value?.roast
-        // obrat Portenta nezná – je jen v aplikaci
-        if (event == "tp") {
-            if (!c.recorder.addLocalMark("tp")) toast("Záznam neběží – značka je jen v grafu")
+        val marks = c.recorder.current.value?.marks ?: c.recorder.liveMarks.value
+        if (event in RoastAnalysis.lapEvents && marks.any { it.event == event }) {
+            toast("„${Texts.roastEvent(event)}“ už je zapsané – posuň ho klepnutím na značku v grafu, nebo smaž")
+            return
+        }
+        if (event in localOnlyMarks) {
+            if (!c.recorder.addLocalMark(event)) toast("Záznam neběží – značka je jen v grafu")
             return
         }
         if (roast != null && (roast.phase == "preheat" || roast.phase == "roast")) {
@@ -239,6 +273,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val p = c.preheat.ui.value
                 if (p != null && p.phase != cz.prazicka.data.ManualPreheat.Phase.DONE) toast("Vsypáno před koncem předehřevu")
                 c.preheat.charged()
+                takeOverGas()
             }
             if (!c.recorder.addLocalMark(event)) toast("Záznam neběží – značka je jen v grafu")
             if (event == "drop") manualDrop()
@@ -255,6 +290,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun recipeLoad(r: Recipe, then: (() -> Unit)? = null) = viewModelScope.launch {
+        if (!Features.RECIPE_START) { toast(RECIPE_START_OFF); return@launch }
         val json = r.toApiJson()
         RecipeValidator.validate(json)?.let { toast("Receptura: ${it.msg}"); return@launch }
         val res = client.command("recipe_load") { put("recipe", json) }
@@ -264,6 +300,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun recipeStart(r: Recipe) {
+        if (!Features.RECIPE_START) { toast(RECIPE_START_OFF); return }
         val roast = status.value?.roast
         if (roast?.phase == "loaded" && roast.recipeId == r.id) {
             cmd("recipe_start", "Předehřev spuštěn")
@@ -390,5 +427,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setRxDelay(ms: Long) { client.rxDelayMs = ms }
     fun sendRaw(line: String) = viewModelScope.launch {
         if (!client.sendRaw(line.trim())) toast("Odeslání selhalo (nepřipojeno nebo potlačeno)")
+    }
+
+    companion object {
+        const val RECIPE_START_OFF = "Spuštění receptur přijde v další verzi"
     }
 }

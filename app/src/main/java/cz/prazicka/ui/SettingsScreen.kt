@@ -204,9 +204,14 @@ fun SettingsScreen(vm: AppViewModel, go: (Screen) -> Unit) {
                     Label("Chlazení (chladicí ventilátor)")
                     Segmented(listOf(50, 80, 100).map { it.toString() to "$it %" }, settings.manualCoolfan.toString(), { v -> vm.updateSettings { it.copy(manualCoolfan = v.toInt()) } }, Modifier.fillMaxWidth())
                     CheckRow("Používat 2. crack (tlačítko v událostech)", settings.useSecondCrack) { v -> vm.updateSettings { it.copy(useSecondCrack = v) } }
-                    Label("Maillardova fáze v grafu – svislé čáry a délka fáze", size = 13.sp)
-                    TempStepper("Začátek (po obratu)", settings.maillardStart, 120.0, 170.0) { v -> vm.updateSettings { it.copy(maillardStart = v, maillardEnd = maxOf(it.maillardEnd, v + 5)) } }
-                    TempStepper("Konec (před 1. crackem)", settings.maillardEnd, 130.0, 200.0) { v -> vm.updateSettings { it.copy(maillardEnd = maxOf(v, it.maillardStart + 5)) } }
+                    Label("Plyn po vsypání (od vsypání se praží ručně)", size = 13.sp)
+                    Segmented(
+                        listOf("pid" to "Jako automat před vsypáním", "fixed" to "Pevná hodnota"),
+                        settings.gasAfterCharge, { v -> vm.updateSettings { it.copy(gasAfterCharge = v) } }, Modifier.fillMaxWidth(),
+                    )
+                    if (settings.gasAfterCharge == "fixed") {
+                        NumStepper("Plyn po vsypání", settings.gasAfterChargePct, "%", 10, 100, 5) { v -> vm.updateSettings { it.copy(gasAfterChargePct = v) } }
+                    }
                     Label("Obrazovka během ohřevu nezhasíná.")
                 }
                 Panel(Modifier.fillMaxWidth()) {
@@ -263,13 +268,13 @@ private fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Uni
 
 private fun fmtTime(ms: Long) = SimpleDateFormat("d. M. HH:mm", Locale.US).format(Date(ms))
 
-/** Řádek s teplotou a tlačítky −5 / −1 / +1 / +5 °C. */
+/** Řádek s číslem a tlačítky − / + po [step]. */
 @Composable
-private fun TempStepper(label: String, value: Double, min: Double, max: Double, onChange: (Double) -> Unit) {
+private fun NumStepper(label: String, value: Int, unit: String, min: Int, max: Int, step: Int, onChange: (Int) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, fontSize = 13.sp, modifier = Modifier.weight(1f))
-        listOf(-5, -1).forEach { d -> SecondaryButton("$d", { onChange((value + d).coerceIn(min, max)) }, height = 36.dp) }
-        Text("${value.toInt()} °C", fontFamily = Mono, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.width(64.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        listOf(1, 5).forEach { d -> SecondaryButton("+$d", { onChange((value + d).coerceIn(min, max)) }, height = 36.dp) }
+        SecondaryButton("−$step", { onChange((value - step).coerceIn(min, max)) }, height = 36.dp)
+        Text("$value $unit", fontFamily = Mono, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.width(64.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        SecondaryButton("+$step", { onChange((value + step).coerceIn(min, max)) }, height = 36.dp)
     }
 }

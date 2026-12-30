@@ -191,7 +191,7 @@ fun RoastGraph(
             }
         }
 
-        // Maillardova fáze: pásmo a délka
+        // Maillardova fáze: podbarvené pásmo mezi značkami Maillard a Konec Maillarda (zapisuje obsluha)
         val mStart = marks.firstOrNull { it.event == "maillard" }
         if (mStart != null) {
             val mEnd = marks.firstOrNull { it.event == "maillard_end" && it.t >= mStart.t }
@@ -199,8 +199,22 @@ fun RoastGraph(
             val x1 = x(mStart.t - origin)
             val x2 = x(endT - origin)
             drawRect(C.ror.copy(alpha = 0.07f), Offset(x1, top), Size(max(0f, x2 - x1), plotBottom - top))
-            val dur = cz.prazicka.protocol.mmss(endT - mStart.t)
-            text(tm, "Maillard $dur", Offset(x1 + 4.dp.toPx(), plotBottom - 18.dp.toPx()), TextStyle(color = C.ror, fontSize = 12.sp, fontWeight = FontWeight.Bold))
+        }
+
+        // délky úseků mezi událostmi (od vsypání do vysypání) – dole mezi značkami, jen když se vejdou
+        val segStyle = TextStyle(color = C.text, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        RoastAnalysis.segments(marks).forEach { seg ->
+            val x1 = x(seg.from.t - origin)
+            val x2 = x(seg.to.t - origin)
+            val label = cz.prazicka.protocol.mmss(seg.duration)
+            val w = tm.measure(label, segStyle).size.width
+            if (x2 - x1 >= w + 8.dp.toPx()) {
+                val y = plotBottom - 20.dp.toPx()
+                drawLine(C.muted.copy(alpha = 0.6f), Offset(x1 + 2.dp.toPx(), y + 8.dp.toPx()), Offset(x2 - 2.dp.toPx(), y + 8.dp.toPx()), 1.dp.toPx())
+                val cx = (x1 + x2) / 2 - w / 2
+                drawRect(C.bg.copy(alpha = 0.85f), Offset(cx - 3.dp.toPx(), y), Size(w + 6.dp.toPx(), 16.dp.toPx()))
+                text(tm, label, Offset(cx, y), segStyle)
+            }
         }
 
         // značky

@@ -373,14 +373,40 @@ class PortentaSimulatorTest {
     }
 
     @Test
-    fun michacJenSChlazenim() {
+    fun spusteniMichaceZapneChlazeni() {
         val h = booted()
         val ack = h.send("vfd_set") { put("vfd", 2); put("pct", 50) }
         assertEquals(100, ack.int("coolfan"))
         h.run(0.5)
         assertEquals(100.0, h.status().vfd[3].cmd ?: 0.0, 0.0)
+        // vypnutí chlazení míchač nezastaví – běží dál sám
         h.send("vfd_set") { put("vfd", 3); put("pct", 0) }
         h.run(0.5)
+        assertEquals(50.0, h.status().vfd[2].cmd ?: -1.0, 0.0)
+        assertEquals(0.0, h.status().vfd[3].cmd ?: -1.0, 0.0)
+        // změna rychlosti běžícího míchače chlazení nezapne
+        val ack2 = h.send("vfd_set") { put("vfd", 2); put("pct", 70) }
+        assertEquals(null, ack2.int("coolfan"))
+        h.run(0.5)
+        assertEquals(0.0, h.status().vfd[3].cmd ?: -1.0, 0.0)
+        // chlazení jde spustit samo
+        h.send("vfd_set") { put("vfd", 2); put("pct", 0) }
+        h.send("vfd_set") { put("vfd", 3); put("pct", 60) }
+        h.run(0.5)
         assertEquals(0.0, h.status().vfd[2].cmd ?: -1.0, 0.0)
+        assertEquals(60.0, h.status().vfd[3].cmd ?: -1.0, 0.0)
+    }
+
+    @Test
+    fun gasSetVPidPrepneNaRucniPresne() {
+        val h = booted()
+        h.send("heat_start") { put("sp", 200.0) }
+        assertTrue(h.runUntil(40.0) { it.state == RoasterState.RUNNING && it.ctrl.mode == "pid" })
+        h.run(5.0)
+        assertTrue(h.send("gas_set") { put("pct", 45) }.bool("ok") == true)
+        h.run(3.0)
+        val s = h.status()
+        assertEquals("manual", s.ctrl.mode)
+        assertEquals(45.0, s.burner.gas ?: 0.0, 0.01)
     }
 }

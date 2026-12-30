@@ -319,7 +319,7 @@ object Texts {
         "charge" -> "Vsypání"
         "dry_end" -> "Konec sušení"
         "fc_start" -> "1. crack"
-        "fc_end" -> "1. crack konec"
+        "fc_end" -> "Konec 1. cracku"
         "sc_start" -> "2. crack"
         "drop" -> "Vysypání"
         "preheat" -> "Předehřev"
