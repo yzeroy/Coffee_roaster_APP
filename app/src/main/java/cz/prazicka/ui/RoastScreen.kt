@@ -627,17 +627,18 @@ private fun EventsCard(
                 // vše zapisuje obsluha (verze 0.2 nic nezapisuje sama); 2. crack jde v Nastavení skrýt
                 val charged = doneMarks.contains("charge")
                 val items = markEvents.filter { it.first != "sc_start" || useSecondCrack }.map { (k, l) -> Triple(k, l, doneMarks.contains(k)) }
-                val buttons: List<@Composable (Modifier) -> Unit> = items.map { (key, label, done) ->
-                    { m: Modifier ->
+                // typ seznamu výslovně, aby lambdy byly @Composable (jinak je překladač odvodí jako obyčejné funkce)
+                val buttons = ArrayList<@Composable (Modifier) -> Unit>()
+                items.forEach { (key, label, done) ->
+                    buttons.add { m ->
                         val hot = key == "charge" && (roast?.chargeReady == true || preheatDone)
                         MarkButton(label, if (done) "✓" else "", done, hot, m, enabled = key == "charge" || charged) {
                             if (key == "drop") confirmDrop = true else vm.roastMark(key)
                         }
                     }
-                } + listOf(
-                    { m: Modifier -> MarkButton("Poznámka", "", false, false, m) { noteOpen = true } },
-                    { m: Modifier -> MarkButton("Smazat značku", "poslední", false, false, m) { vm.removeLastMark() } },
-                )
+                }
+                buttons.add { m -> MarkButton("Poznámka", "", false, false, m) { noteOpen = true } }
+                buttons.add { m -> MarkButton("Smazat značku", "poslední", false, false, m) { vm.removeLastMark() } }
                 val cols = (buttons.size + 1) / 2
                 for (row in 0..1) {
                     Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
