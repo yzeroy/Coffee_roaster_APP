@@ -2,10 +2,18 @@ package cz.prazicka.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import cz.prazicka.data.RoastAnalysis
 import androidx.compose.ui.Modifier
@@ -47,6 +55,22 @@ object Curves {
     )
 }
 
+/**
+ * Přiblížený výřez grafu: čas [t0]–[t1] (s od vsypání) a svislý výřez [y0]–[y1] jako podíl výchozí výšky
+ * (0 = dole, 1 = nahoře). Svislý výřez platí pro teploty i RoR, plyn dole se přibližuje jen v čase.
+ */
+private data class GraphView(val t0: Double, val t1: Double, val y0: Double, val y1: Double)
+
+/** Rozměry plochy grafu z posledního vykreslení – pro gesta. */
+private class PlotGeom {
+    var left = 0f; var right = 1f; var top = 0f; var bottom = 1f
+    var autoT0 = 0.0; var autoT1 = 720.0
+}
+
+/** Krok mřížky, aby na výřez připadlo zhruba [target] čar. */
+private fun niceStep(span: Double, steps: List<Double>, target: Int): Double =
+    steps.firstOrNull { span / it <= target } ?: steps.last()
+
 /** Poloha značek v grafu z posledního vykreslení – pro klepnutí na značku. */
 private class MarkHits {
     var xs: List<Pair<Float, Mark>> = emptyList()
@@ -73,11 +97,37 @@ fun RoastGraph(
 ) {
     val tm = rememberTextMeasurer()
     val hits = remember { MarkHits() }
+    val geom = remember { PlotGeom() }
+    // přiblížení: null = celý průběh (u živého grafu se posouvá s časem)
+    // čas je od vsypání – po vsypání nebo posunu vsypání se výřez zruší
+    var view by remember(chargeT) { mutableStateOf<GraphView?>(null) }
     val tap by rememberUpdatedState(onMarkTap)
-    val tapMod = if (onMarkTap == null) Modifier else Modifier.pointerInput(Unit) {
-        detectTapGestures { pos -> hits.nearest(pos.x, 28.dp.toPx())?.let { m -> tap?.invoke(m) } }
-    }
-    Canvas(modifier.then(tapMod)) {
+    val gestures = Modifier
+        .pointerInput(Unit) {
+            detectTapGestures(
+                onDoubleTap = { view = null },
+                onTap = { pos -> hits.nearest(pos.x, 28.dp.toPx())?.let { m -> tap?.invoke(m) } },
+            )
+        }
+        .pointerInput(Unit) {
+            // dva prsty = přiblížení kolem místa mezi prsty, tažení = posun
+            detectTransformGestures { centroid, pan, zoom, _ ->
+                val w = (geom.right - geom.left).coerceAtLeast(1f)
+                val h = (geom.bottom - geom.top).coerceAtLeast(1f)
+                val cur = view ?: GraphView(geom.autoT0, geom.autoT1, 0.0, 1.0)
+                val fx = ((centroid.x - geom.left) / w).toDouble().coerceIn(0.0, 1.0)
+                val fy = (1.0 - (centroid.y - geom.top) / h).coerceIn(0.0, 1.0)
+                val spanT = ((cur.t1 - cur.t0) / zoom).coerceIn(30.0, 3600.0)
+                val spanY = ((cur.y1 - cur.y0) / zoom).coerceIn(0.08, 1.0)
+                val tc = cur.t0 + fx * (cur.t1 - cur.t0)
+                val yc = cur.y0 + fy * (cur.y1 - cur.y0)
+                val t0 = tc - fx * spanT - pan.x / w * spanT
+                val y0 = (yc - fy * spanY + pan.y / h * spanY).coerceIn(0.0, 1.0 - spanY)
+                view = GraphView(t0, t0 + spanT, y0, y0 + spanY)
+            }
+        }
+    Box(modifier) {
+    Canvas(Modifier.fillMaxSize().then(gestures)) {
         val left = 40.dp.toPx()
         val right = size.width - 30.dp.toPx()
         val top = 8.dp.toPx()
@@ -90,47 +140,68 @@ fun RoastGraph(
         val origin = chargeT ?: (samples.firstOrNull()?.t ?: 0.0)
         val first = (samples.firstOrNull()?.t ?: origin) - origin
         val last = (samples.lastOrNull()?.t ?: origin) - origin
-        val tMin = min(0.0, floor(first / 60.0) * 60.0)
-        val tMax = max(tMin + minSpan, ceil((last + 60.0) / 60.0) * 60.0)
+        val autoMin = min(0.0, floor(first / 60.0) * 60.0)
+        val autoMax = max(autoMin + minSpan, ceil((last + 60.0) / 60.0) * 60.0)
+        geom.left = left; geom.right = right; geom.top = top; geom.bottom = plotBottom
+        geom.autoT0 = autoMin; geom.autoT1 = autoMax
+        val vw = view
+        val tMin = vw?.t0 ?: autoMin
+        val tMax = vw?.t1 ?: autoMax
+        val fy0 = vw?.y0 ?: 0.0
+        val fy1 = vw?.y1 ?: 1.0
         val tLo = 20.0
         val tHi = 260.0
 
         fun x(t: Double) = left + ((t - tMin) / (tMax - tMin)).toFloat() * (right - left)
-        fun yT(v: Double) = top + (1f - ((v.coerceIn(tLo, tHi) - tLo) / (tHi - tLo)).toFloat()) * (plotBottom - top)
-        fun yR(v: Double) = top + (1f - (v.coerceIn(0.0, 30.0) / 30.0).toFloat()) * (plotBottom - top)
+        // svislý výřez: podíl výchozí výšky (0–1) → pixel
+        fun yF(f: Double) = top + (1f - ((f - fy0) / (fy1 - fy0)).toFloat()) * (plotBottom - top)
+        fun yT(v: Double) = yF((v.coerceIn(tLo, tHi) - tLo) / (tHi - tLo))
+        fun yR(v: Double) = yF(v.coerceIn(0.0, 30.0) / 30.0)
         fun yG(v: Double) = gasBottom - (v.coerceIn(0.0, 100.0) / 100.0).toFloat() * (gasBottom - gasTop)
 
         val label = TextStyle(color = C.muted, fontSize = 10.sp)
 
-        // mřížka teplot
-        var v = 50.0
-        while (v <= 250.0) {
+        // mřížka teplot (krok podle přiblížení)
+        val vLo = tLo + fy0 * (tHi - tLo)
+        val vHi = tLo + fy1 * (tHi - tLo)
+        val stepV = niceStep(vHi - vLo, listOf(5.0, 10.0, 25.0, 50.0), 6)
+        var v = ceil(vLo / stepV) * stepV
+        while (v <= vHi) {
             val y = yT(v)
             drawLine(C.surface3, Offset(left, y), Offset(right, y), 1f)
             text(tm, v.toInt().toString(), Offset(2f, y - 7.dp.toPx()), label)
-            v += 50.0
+            v += stepV
         }
         // RoR osa vpravo
         if (Curves.ROR !in hidden) {
-            for (r in listOf(0, 10, 20, 30)) text(tm, r.toString(), Offset(right + 4.dp.toPx(), yR(r.toDouble()) - 7.dp.toPx()), label.copy(color = C.ror))
+            val rLo = fy0 * 30.0
+            val rHi = fy1 * 30.0
+            val stepR = niceStep(rHi - rLo, listOf(1.0, 2.0, 5.0, 10.0), 5)
+            var r = ceil(rLo / stepR) * stepR
+            while (r <= rHi + 1e-6) {
+                text(tm, r.toInt().toString(), Offset(right + 4.dp.toPx(), yR(r) - 7.dp.toPx()), label.copy(color = C.ror))
+                r += stepR
+            }
         }
-        // časová mřížka po 2 minutách
-        val stepT = if (tMax - tMin > 1500) 240.0 else 120.0
+        // časová mřížka (krok podle přiblížení), u kroku pod minutu i sekundy
+        val stepT = niceStep(tMax - tMin, listOf(15.0, 30.0, 60.0, 120.0, 240.0, 480.0), 12)
         var tt = ceil(tMin / stepT) * stepT
         while (tt <= tMax) {
             val xx = x(tt)
             drawLine(C.surface3, Offset(xx, top), Offset(xx, plotBottom), 1f)
-            text(tm, (tt / 60).toInt().toString(), Offset(xx - 4.dp.toPx(), plotBottom + 3.dp.toPx()), label)
+            val lbl = if (stepT < 60.0) cz.prazicka.protocol.mmss(tt) else (tt / 60).toInt().toString()
+            text(tm, lbl, Offset(xx - 4.dp.toPx(), plotBottom + 3.dp.toPx()), label)
             tt += stepT
         }
         drawLine(C.surface3, Offset(left, gasTop), Offset(right, gasTop), 1f)
         drawLine(C.surface3, Offset(left, gasBottom), Offset(right, gasBottom), 1f)
         text(tm, "plyn", Offset(2f, gasTop + 2.dp.toPx()), label)
 
+        clipRect(left, top, right, size.height) {
         // pásmo předehřevu ±3 °C
         if (bandTarget != null) {
-            val y1 = yT(bandTarget + 3)
-            val y2 = yT(bandTarget - 3)
+            val y1 = max(yT(bandTarget + 3), top)
+            val y2 = min(yT(bandTarget - 3), plotBottom)
             drawRect(C.bt.copy(alpha = 0.14f), Offset(left, y1), Size(right - left, y2 - y1))
         }
 
@@ -147,6 +218,9 @@ fun RoastGraph(
             }
         }
 
+        }
+        // křivky a značky jen v ploše teplot (při přiblížení nepřetékají do pásu plynu)
+        clipRect(left, top, right, plotBottom + 1f) {
         // křivka receptury nebo cíl
         if (Curves.SP !in hidden) {
             if (recipeCurve != null) {
@@ -242,6 +316,12 @@ fun RoastGraph(
                 drawCircle(C.bg, 5.dp.toPx(), Offset(x(s.t - origin), yT(b)), style = Stroke(2.dp.toPx()))
             }
         }
+        }
+    }
+    // přiblížený graf: tlačítko zpět na celý průběh (totéž dělá dvojí klepnutí)
+    if (view != null) {
+        SecondaryButton("⤢ Celý průběh", { view = null }, Modifier.align(Alignment.TopEnd).padding(end = 34.dp, top = 4.dp), height = 32.dp)
+    }
     }
 }
 

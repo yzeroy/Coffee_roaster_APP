@@ -68,7 +68,9 @@ Obrazovka má tři části: graf, panel hodnot se záhlavím a ovládání (táh
 - **Doba úseků**: mezi každými dvěma sousedními značkami událostí (od Vsypání do Vysypání) je v grafu vypsaná délka úseku, např. „Obrat → Maillard 2:35“. Pásmo mezi Maillard a Konec Maillarda je podbarvené.
 - **Posun značky**: klepnutí na svislou značku otevře okno s posunem o −60 / −30 / −10 / +10 / +30 / +60 s. Posun se hned projeví v grafu, v délkách úseků, ve stopkách a v ukládaném záznamu. Portentě se nic neposílá.
 - **Předehřev je v grafu vždy zapsaný**: značka **Předehřev** při spuštění, **Teplota dosažena** (začátek výdrže), **Předehřev hotov** a podbarvené pásmo výdrže. Značky se ukládají i do záznamu.
-- Viditelnost křivek lze zapínat a vypínat; přiblížení a posun gestem, tlačítko „zpět na živý průběh“.
+- Viditelnost křivek lze zapínat a vypínat.
+- **Přiblížení** (na obrazovce Pražení i v Záznamech): dva prsty přiblíží čas i teploty kolem místa mezi prsty, tažením se výřez posouvá. Mřížka a popisky os se přizpůsobí (při přiblížení i po sekundách a po 5 °C). Dvojí klepnutí nebo tlačítko **„Celý průběh“** vrátí celý graf. Klepnutí na značku dál otevírá její posun. Po vsypání (nová osa času) se přiblížení zruší.
+- Bez záznamu ukazuje graf během pražení jen probíhající ohřev (od zapálení) – stejně jako záznam, takže zapnutí záznamu během pražení graf nezmění.
 - **Reset grafu**: smaže dosavadní průběh a začne čas znovu od 0. S potvrzením. Když běží záznam, dosavadní část se ze záznamu odstraní. Na řízení pražičky nemá vliv.
 
 **Panel hodnot a záhlaví**

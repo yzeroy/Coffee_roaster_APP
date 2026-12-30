@@ -124,7 +124,10 @@ private fun RecordDetail(vm: AppViewModel, r: RoastRecord, go: (Screen) -> Unit,
             SecondaryButton("Smazat", { confirmDelete = true }, color = C.dangerText)
         }
         Panel(Modifier.weight(1f).fillMaxWidth()) {
-            RoastGraph(r.samples, r.marks, r.chargeT, Modifier.fillMaxSize(), minSpan = 600.0)
+            // jiný záznam = graf znovu celý (přiblížení se nepřenáší)
+            androidx.compose.runtime.key(r.id) {
+                RoastGraph(r.samples, r.marks, r.chargeT, Modifier.fillMaxSize(), minSpan = 600.0)
+            }
         }
         Row(Modifier.height(bottomH), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Panel(Modifier.weight(1f).fillMaxHeight()) {

@@ -19,6 +19,30 @@ import kotlin.math.abs
 /** Značky, které „Smazat značku“ nemaže (mají řídicí význam nebo je zapsala Portenta). */
 private val fixedMarks = setOf("charge", "drop", "preheat", "preheat_hold", "charge_ready")
 
+/** Stavy za ohřevu (jména jako ve vzorku záznamu). */
+private val heatingStates = RoasterState.entries.filter { it.heating }.map { it.name }.toSet()
+
+/** Úsek živého grafu od začátku posledního ohřevu: čas posunutý tak, že [t0] (začátek ohřevu) je 0. */
+data class LiveRun(val t0: Double, val samples: List<Sample>, val marks: List<Mark>)
+
+/**
+ * Poslední ohřev v živém grafu (i s chlazením po něm). Stejný výřez převezme záznam zapnutý během pražení,
+ * takže se graf při zapnutí záznamu nezmění. Null, když v bufferu žádný ohřev není.
+ */
+fun liveRun(live: List<Sample>, marks: List<Mark>): LiveRun? {
+    val lastHeat = live.indexOfLast { it.state in heatingStates }
+    if (lastHeat < 0) return null
+    var from = lastHeat
+    while (from > 0 && live[from - 1].state in heatingStates) from--
+    val t0 = live[from].t
+    // značka Předehřev vzniká při stisku tlačítka, chvíli před začátkem ohřevu
+    return LiveRun(
+        t0,
+        live.subList(from, live.size).map { it.copy(t = it.t - t0) },
+        marks.filter { it.t >= t0 - 30.0 }.map { it.copy(t = (it.t - t0).coerceAtLeast(0.0)) },
+    )
+}
+
 class Recorder(private val appVersion: String, private val onFinished: (RoastRecord) -> Unit, private val onCheckpoint: (RoastRecord) -> Unit) {
     private val _current = MutableStateFlow<RoastRecord?>(null)
     val current: StateFlow<RoastRecord?> = _current.asStateFlow()
@@ -130,7 +154,7 @@ class Recorder(private val appVersion: String, private val onFinished: (RoastRec
         lastMs = s.ms
     }
 
-    private fun start(s: Status) {
+    private fun start(s: Status, samples: List<Sample> = listOf(sampleOf(s, 0.0)), marks: List<Mark> = emptyList()) {
         startMs = s.ms
         lastCheckpoint = System.currentTimeMillis()
         val id = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
@@ -140,20 +164,27 @@ class Recorder(private val appVersion: String, private val onFinished: (RoastRec
             recipeName = s.roast?.takeIf { it.running }?.recipe,
             recipeId = s.roast?.takeIf { it.running }?.recipeId,
             manual = s.roast?.running != true,
-            samples = listOf(sampleOf(s, 0.0)),
-            marks = pendingStartMarks.map { Mark(it, 0.0, s.temps.bt) },
+            samples = samples,
+            marks = (marks + pendingStartMarks.filter { p -> marks.none { it.event == p } }.map { Mark(it, 0.0, s.temps.bt) }).sortedBy { it.t },
             appVersion = appVersion,
             fw = fw,
         )
         pendingStartMarks.clear()
     }
 
-    /** „Začít zaznamenávat“ během ručního pražení bez záznamu – od tohoto okamžiku. */
+    /**
+     * „Začít zaznamenávat“ během ručního pražení bez záznamu. Záznam převezme dosavadní průběh
+     * tohoto ohřevu z živého grafu (vzorky i značky), aby se graf nevynuloval.
+     */
     fun startNow(): Boolean {
         if (_current.value != null) return false
         val s = lastStatus ?: return false
         if (!s.state.heating) return false
-        start(s)
+        val run = liveRun(_live.value, _liveMarks.value)
+        if (run == null || liveStartMs < 0) { start(s); return true }
+        // stejný výřez jako živý graf na obrazovce Pražení (od začátku tohoto ohřevu)
+        start(s, run.samples, run.marks)
+        startMs = liveStartMs + (run.t0 * 1000).toLong()
         return true
     }
 

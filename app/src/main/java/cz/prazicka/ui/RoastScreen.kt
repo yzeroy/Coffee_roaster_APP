@@ -77,8 +77,13 @@ fun RoastScreen(vm: AppViewModel, go: (Screen) -> Unit) {
     var showStart by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     var markMenu by remember { mutableStateOf<cz.prazicka.data.Mark?>(null) }
-    val shownMarks = record?.marks ?: liveMarks
-    val shownSamples = record?.samples ?: live
+    // Bez záznamu ukazuje graf jen poslední ohřev (od zapálení), stejně jako záznam – zapnutí záznamu
+    // během pražení tak graf nezmění. Mimo ohřev celý živý buffer.
+    val heatRun = remember(live, liveMarks, record == null) { if (record == null) cz.prazicka.data.liveRun(live, liveMarks) else null }
+    val shownMarks = record?.marks ?: heatRun?.marks ?: liveMarks
+    val shownSamples = record?.samples ?: heatRun?.samples ?: live
+    /** Posun značek živého grafu vůči výřezu [run] (pro posun značky v Recorderu). */
+    val runT0 = heatRun?.t0 ?: 0.0
     // celkový čas pražení a stopky (od vsypání, každá událost je vynuluje; při předehřevu neběží)
     val clock = RoastAnalysis.clock(shownMarks, shownSamples.lastOrNull()?.t ?: 0.0)
 
@@ -96,14 +101,14 @@ fun RoastScreen(vm: AppViewModel, go: (Screen) -> Unit) {
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
                 // graf
                 Panel(Modifier.weight(1f).fillMaxHeight()) {
-                    val samples = record?.samples ?: live
+                    val samples = shownSamples
                     val roast = s?.roast
-                    val marks = record?.marks ?: liveMarks
+                    val marks = shownMarks
                     val chargeT = record?.chargeT ?: run {
                         val t = roast?.t
                         val last = samples.lastOrNull()?.t
                         if (roast != null && t != null && last != null && (roast.phase == "roast" || roast.phase == "cooling")) last - t
-                        else liveMarks.lastOrNull { it.event == "charge" }?.t
+                        else marks.lastOrNull { it.event == "charge" }?.t
                     }
                     val recipeOn = roast != null && (roast.phase == "roast" || roast.phase == "cooling") && portentaRecipe != null
                     val manualRoast = s != null && s.state.heating && roast?.running != true
@@ -149,7 +154,7 @@ fun RoastScreen(vm: AppViewModel, go: (Screen) -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(-60, -30, -10, 10, 30, 60).forEach { d ->
                             SecondaryButton(if (d > 0) "+$d s" else "$d s", {
-                                vm.shiftMark(m, d.toDouble())
+                                vm.shiftMark(if (record == null) m.copy(t = m.t + runT0) else m, d.toDouble())
                                 markMenu = m.copy(t = m.t + d)
                             }, Modifier.weight(1f), height = 48.dp)
                         }
