@@ -191,11 +191,15 @@ class PortentaSimulatorTest {
         h.run(100.0)
         assertTrue(h.send("roast_event") { put("event", "fc_start") }.bool("ok") == true)
         assertTrue(h.send("roast_event") { put("event", "drop") }.bool("ok") == true)
+        // API 1.16: vysypání recepturu ukončí, chlazení není součástí receptury
         val s = h.status()
-        assertEquals("cooling", s.roast?.phase)
+        assertEquals("loaded", s.roast?.phase)
         assertEquals(RoasterState.READY, s.state)
+        assertTrue(h.events("roast").any { it.str("roast_event") == "end" })
         h.run(1.0)
-        assertEquals(100.0, h.status().vfd[3].cmd ?: 0.0, 0.01)
+        assertEquals("chlazení se samo nezapne", 0.0, h.status().vfd[3].cmd ?: -1.0, 0.01)
+        assertEquals("buben běží dál", true, (h.status().vfd[0].cmd ?: 0.0) > 0.0)
+        // recipe_end ve fázi loaded je ok bez účinku
         assertTrue(h.send("recipe_end").bool("ok") == true)
         assertEquals("loaded", h.status().roast?.phase)
         assertTrue(h.events("roast").any { it.str("roast_event") == "fc_start" })

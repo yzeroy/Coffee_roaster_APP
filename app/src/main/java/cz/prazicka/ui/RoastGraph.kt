@@ -326,7 +326,9 @@ fun RoastGraph(
 }
 
 private fun DrawScope.text(tm: TextMeasurer, s: String, at: Offset, style: TextStyle) {
-    drawText(textMeasurer = tm, text = s, topLeft = at, style = style)
+    // mimo plochu (přiblížený graf) se nekreslí – drawText by se zápornou šířkou spadl
+    val (px, py) = RoastAnalysis.labelAt(at.x, at.y, size.width, size.height) ?: return
+    drawText(textMeasurer = tm, text = s, topLeft = Offset(px, py), style = style)
 }
 
 private fun DrawScope.series(

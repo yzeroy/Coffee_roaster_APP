@@ -120,6 +120,13 @@ private fun RecordDetail(vm: AppViewModel, r: RoastRecord, go: (Screen) -> Unit,
                 Text(r.title + if (r.manual) " · ruční pražení" else "", fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 Label("${dateFmt.format(Date(r.startedAt))} · firmware ${r.fw.ifEmpty { "?" }} · aplikace ${r.appVersion}" + if (r.gaps > 0) " · mezery ve spojení: ${r.gaps}" else "")
             }
+            // konečný vývoj (DTR) – od 1. cracku do vysypání vůči celému pražení
+            cz.prazicka.data.RoastAnalysis.dtr(r.marks, r.samples.lastOrNull()?.t ?: 0.0)?.let { d ->
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("vývoj · ${mmss(d.devS)}", color = C.btSoft, fontSize = 11.sp)
+                    Text(String.format(java.util.Locale("cs"), "%.1f %%", d.pct), fontFamily = Mono, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = C.bt)
+                }
+            }
             SecondaryButton("Export CSV", { shareFile(context, "prazeni-${r.id}.csv", "text/csv", CsvExport.record(r)) })
             SecondaryButton("Smazat", { confirmDelete = true }, color = C.dangerText)
         }

@@ -67,8 +67,6 @@ data class RecipeDraft(
     val vfd: List<List<String>>,
     val dropBt: String,
     val dropTMax: String,
-    val cooler: String,
-    val coolfan: String,
     val notes: String,
 )
 
@@ -78,7 +76,7 @@ fun Recipe.toDraft() = RecipeDraft(
     id = id, name = name, chargeBt = n(chargeBt), preheat = mmss(preheatS.toDouble()), chargeGas = n(chargeGas), pidDelay = mmss(pidDelayS.toDouble()),
     curve = curve.map { mmss(it.t.toDouble()) to n(it.bt) },
     vfd = vfd.map { listOf(mmss(it.t.toDouble()), it.drum.toString(), it.exhaust.toString(), it.cooler.toString(), it.coolfan.toString()) },
-    dropBt = n(dropBt), dropTMax = mmss(dropTMax.toDouble()), cooler = coolCooler.toString(), coolfan = coolFan.toString(), notes = notes,
+    dropBt = n(dropBt), dropTMax = mmss(dropTMax.toDouble()), notes = notes,
 )
 
 /** Převod na recepturu; při chybě vrátí text chyby. */
@@ -98,8 +96,6 @@ fun RecipeDraft.parse(): Pair<Recipe?, String?> {
             vfd = vfd.mapIndexed { i, r -> VfdPoint(time(r[0], "Řádek ${i + 1}"), int(r[1], "Řádek ${i + 1}"), int(r[2], "Řádek ${i + 1}"), int(r[3], "Řádek ${i + 1}"), int(r[4], "Řádek ${i + 1}")) },
             dropBt = num(dropBt, "Vysypání při"),
             dropTMax = time(dropTMax, "Vysypání nejpozději"),
-            coolCooler = int(cooler, "Míchač"),
-            coolFan = int(coolfan, "Chlazení"),
             notes = notes,
         ) to null
     } catch (e: IllegalArgumentException) {
@@ -264,16 +260,12 @@ private fun RecipeEditor(
                     Label("Hodnota platí od svého času do dalšího řádku. Buben a odtah nejméně 10 %, za ohřevu nesmí stát.")
                 }
                 Panel(Modifier.width(280.dp)) {
-                    SectionTitle("Vysypání a chlazení")
+                    SectionTitle("Vysypání")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Field(d.dropBt, { set(d.copy(dropBt = it)) }, "Zrno °C", Modifier.weight(1f), numeric = true, mono = true)
                         Field(d.dropTMax, { set(d.copy(dropTMax = it)) }, "nebo po", Modifier.weight(1f), mono = true)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Field(d.cooler, { set(d.copy(cooler = it)) }, "Míchač %", Modifier.weight(1f), numeric = true, mono = true)
-                        Field(d.coolfan, { set(d.copy(coolfan = it)) }, "Chlazení %", Modifier.weight(1f), numeric = true, mono = true)
-                    }
-                    Label("Portenta jen ohlásí „připraveno k vysypání“, vysypáváš ty.")
+                    Label("Portenta jen ohlásí „připraveno k vysypání“, vysypáváš ty. Vysypáním receptura končí, chlazení se zapíná zvlášť.")
                 }
             }
             Field(d.notes, { set(d.copy(notes = it)) }, "Poznámka", Modifier.fillMaxWidth())

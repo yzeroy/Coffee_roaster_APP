@@ -99,6 +99,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Firmware umí vypnout plyn během pražení (API 15.2, cap `gas_off`). */
     val canGasOff: Boolean get() = client.hello?.has("gas_off") == true
+    /** Firmware umí PID (předehřev automatem). */
+    val hasPid: Boolean get() = client.hello?.has("pid") == true
 
     /**
      * Plyn z posuvníku: nejvýš 2× za sekundu a vždy poslední hodnota (API 3.2).
@@ -167,10 +169,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val target = r1(sp.coerceIn(50.0, 260.0))
         val hold = preheatMin.coerceIn(0, 60)
         c.settings.update { it.copy(lastManualSp = target, lastManualPreheatMin = hold) }
-        c.recorder.nextManualChoice = record
         val hasPid = client.hello?.has("pid") == true
         if (!hasPid) toast("Firmware zatím neumí PID – pražení začne s ručním plynem")
+        val st = status.value
+        if (st != null && st.state == RoasterState.RUNNING && st.roast?.running != true) {
+            // hořák už hoří (Zapálit bez pražení): automat převezme předehřev, bez nového zapalování (API 15.5)
+            viewModelScope.launch {
+                if (hasPid) {
+                    val a = client.command("sp_set") { put("bt", target) }
+                    val b = if (a.ok) client.command("mode_set") { put("mode", "pid") } else a
+                    if (!b.ok) { toast(Texts.err(b.err, b.msg)); return@launch }
+                }
+                c.recorder.beginRoastWhileHeating(record)
+                if (hold > 0 && hasPid) c.preheat.start(target, hold * 60)
+            }
+            return
+        }
+        c.recorder.nextManualChoice = record
         viewModelScope.launch {
+            spinUpForIgnition()
             val r = client.command("heat_start") { if (hasPid) put("sp", target) }
             if (!r.ok) {
                 c.recorder.nextManualChoice = null
@@ -183,27 +200,60 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Vysypání při ručním pražení: hořák off (pražení končí), míchač a chladicí ventilátor na rychlosti
-     * z Nastavení; buben a odtah běží dál. Chlazení řídí aplikace – při výpadku spojení ho Portenta po 15 s zastaví.
+     * Před zapálením rozjede buben a odtah na rychlosti z Nastavení a počká, až se roztočí (Portenta pak
+     * jejich rychlost nemění, API 8.2). Nejvýš 8 s – interlock pak ohlídá Portenta.
+     */
+    private suspend fun spinUpForIgnition() {
+        val st = settings.value
+        for ((i, pct) in listOf(0 to st.igniteDrumPct, 1 to st.igniteExhaustPct)) {
+            val a = client.command("vfd_set") { put("vfd", i); put("pct", pct.coerceIn(10, 100)) }
+            if (!a.ok) toast("${Texts.vfdNames[i]}: ${Texts.err(a.err, a.msg)}")
+        }
+        val deadline = System.currentTimeMillis() + 8000
+        while (System.currentTimeMillis() < deadline) {
+            val v = status.value?.vfd
+            if ((v?.getOrNull(0)?.pct ?: 0.0) >= 9.0 && (v?.getOrNull(1)?.pct ?: 0.0) >= 9.0) break
+            kotlinx.coroutines.delay(200)
+        }
+    }
+
+    /**
+     * Zapálit hořák bez pražení (standby, API 15.5): buben a odtah podle Nastavení, `heat_start` bez cíle
+     * (plyn ručně), bez záznamu, bez předehřevu. Pražení se pak spustí za hoření.
+     */
+    fun igniteOnly() = viewModelScope.launch {
+        c.recorder.nextManualChoice = false
+        spinUpForIgnition()
+        val r = client.command("heat_start")
+        if (!r.ok) { c.recorder.nextManualChoice = null; toast(Texts.err(r.err, r.msg)) }
+        else toast("Zapaluji – plyn pak řídíš táhlem, pražení spustíš tlačítkem Spustit pražení")
+    }
+
+    /** Návrat z ručního plynu na automat během předehřevu (před vsypáním): cíl předehřevu a `mode_set pid`. */
+    fun backToAuto() = viewModelScope.launch {
+        val target = c.preheat.ui.value?.target ?: settings.value.lastManualSp
+        val a = client.command("sp_set") { put("bt", r1(target)) }
+        val b = if (a.ok) client.command("mode_set") { put("mode", "pid") } else a
+        toast(if (b.ok) "Předehřev zase řídí automat (${fmt0(target)} °C)" else Texts.err(b.err, b.msg))
+    }
+
+    /**
+     * Vysypání při ručním pražení: hořák off a pražení i záznam končí (spec 4.1, API 1.16). Chlazení
+     * a míchač se rozjedou podle Nastavení a běží, dokud je obsluha nevypne; buben a odtah běží dál.
+     * Při výpadku spojení Portenta po 15 s zastaví všechny měniče (API bod 5).
      */
     private fun manualDrop() = viewModelScope.launch {
         val st = settings.value
         c.preheat.cancel()
-        c.recorder.startManualCooling()
         val r = client.command("heat_stop")
         if (!r.ok) { toast(Texts.err(r.err, r.msg)); return@launch }
-        // nejdřív chlazení, pak míchač (spuštění míchače by chlazení zapnulo na 100 %, API 15.4)
+        // nejdřív chlazení, pak míchač (spuštění míchače by chlazení zapnulo na 100 %, API 8.1)
         for ((i, pct) in listOf(3 to st.manualCoolfan, 2 to st.manualCooler)) {
+            if (pct <= 0) continue
             val a = client.command("vfd_set") { put("vfd", i); put("pct", pct) }
             if (!a.ok) toast("${Texts.vfdNames[i]}: ${Texts.err(a.err, a.msg)}")
         }
-        toast("Vysypáno – hořák vypnut, chlazení běží")
-    }
-
-    fun endManualCooling() = viewModelScope.launch {
-        for (i in 2..3) client.command("vfd_set") { put("vfd", i); put("pct", 0) }
-        c.recorder.endManualCooling()
-        toast("Chlazení ukončeno, záznam uložen")
+        toast("Vysypáno – pražení skončilo, chlazení běží (vypneš ho na kartě Chlazení)")
     }
 
     fun resetGraph() {
@@ -257,7 +307,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Značka pražení: při receptuře přes Portentu, bez receptury jen do záznamu. Každá událost jen jednou. */
     fun roastMark(event: String) {
         val roast = status.value?.roast
-        val marks = c.recorder.current.value?.marks ?: c.recorder.liveMarks.value
+        // jen značky tohoto ohřevu (živý buffer může mít i předchozí pražení)
+        val marks = c.recorder.current.value?.marks
+            ?: cz.prazicka.data.liveRun(c.recorder.live.value, c.recorder.liveMarks.value)?.marks ?: emptyList()
         if (event in RoastAnalysis.lapEvents && marks.any { it.event == event }) {
             toast("„${Texts.roastEvent(event)}“ už je zapsané – posuň ho klepnutím na značku v grafu, nebo smaž")
             return

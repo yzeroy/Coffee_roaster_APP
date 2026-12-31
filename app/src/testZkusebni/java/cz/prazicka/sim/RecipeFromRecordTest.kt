@@ -15,6 +15,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Receptura ze záznamu ručního pražení: rozpis měničů musí odpovídat tomu, co obsluha nastavila. */
@@ -66,8 +67,7 @@ class RecipeFromRecordTest {
         assertEquals(expected, recipe.vfd)
         assertEquals(200.0, recipe.chargeBt, 0.01)
         assertEquals(120, recipe.preheatS)
-        assertEquals(40, recipe.coolCooler)
-        assertEquals(90, recipe.coolFan)
+        assertTrue("receptura nemá chlazení (API 1.16)", !recipe.toApiJson().containsKey("cool"))
         assertNull(RecipeValidator.validate(recipe.toApiJson()))
     }
 

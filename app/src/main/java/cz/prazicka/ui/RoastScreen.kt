@@ -86,6 +86,11 @@ fun RoastScreen(vm: AppViewModel, go: (Screen) -> Unit) {
     val runT0 = heatRun?.t0 ?: 0.0
     // celkový čas pražení a stopky (od vsypání, každá událost je vynuluje; při předehřevu neběží)
     val clock = RoastAnalysis.clock(shownMarks, shownSamples.lastOrNull()?.t ?: 0.0)
+    val dtr = RoastAnalysis.dtr(shownMarks, shownSamples.lastOrNull()?.t ?: 0.0)
+    // proces pražení běží (ne jen hořák zapálený bez pražení – standby): spuštěné pražení, vsypání nebo záznam
+    val process = s != null && s.state.heating &&
+        (record != null || s.roast?.running == true || shownMarks.any { it.event == "preheat" || it.event == "charge" })
+    val charged = shownMarks.any { it.event == "charge" }
 
     // Rozvržení podle velikosti obrazovky: nic s pevnou šířkou, panely jen s mezemi.
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -96,7 +101,7 @@ fun RoastScreen(vm: AppViewModel, go: (Screen) -> Unit) {
         // Lenovo Idea Tab Pro (TB373FU, 12,7", 2944 × 1840): na výšku má kolem 850 dp – táhla dostanou víc místa
         val bottomH = (maxHeight * 0.34f).coerceIn(196.dp, if (maxHeight > 760.dp) 300.dp else 260.dp)
         Column(Modifier.fillMaxSize().padding(if (compact) 10.dp else 14.dp), verticalArrangement = Arrangement.spacedBy(gap)) {
-            Header(vm, s, link, record != null, preheat, compact, manualCooling, clock)
+            Header(vm, s, link, record != null, preheat, compact, process, clock, dtr)
 
             Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
                 // graf
@@ -130,9 +135,9 @@ fun RoastScreen(vm: AppViewModel, go: (Screen) -> Unit) {
             }
 
             Row(Modifier.height(bottomH).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                ControlsCard(vm, s, Modifier.weight(1.25f).widthIn(max = 560.dp).fillMaxHeight())
+                ControlsCard(vm, s, process && !charged, Modifier.weight(1.25f).widthIn(max = 560.dp).fillMaxHeight())
                 CoolingCard(vm, s, Modifier.width(if (compact) 150.dp else 180.dp).fillMaxHeight())
-                EventsCard(vm, s, connected, (record?.marks ?: liveMarks).map { it.event }, portentaRecipe, manualCooling, settings.useSecondCrack, preheat?.phase == cz.prazicka.data.ManualPreheat.Phase.DONE, onManualStart = { showStart = true }, go = go, modifier = Modifier.weight(1.3f).fillMaxHeight())
+                EventsCard(vm, s, connected, shownMarks.map { it.event }, portentaRecipe, manualCooling, settings.useSecondCrack, preheat?.phase == cz.prazicka.data.ManualPreheat.Phase.DONE, process, onManualStart = { showStart = true }, go = go, modifier = Modifier.weight(1.3f).fillMaxHeight())
             }
         }
     }
@@ -185,13 +190,13 @@ fun RoastScreen(vm: AppViewModel, go: (Screen) -> Unit) {
 }
 
 @Composable
-private fun Header(vm: AppViewModel, s: Status?, link: LinkState, recording: Boolean, preheat: cz.prazicka.data.ManualPreheat.Ui?, compact: Boolean, manualCooling: Boolean, clock: RoastAnalysis.Clock) {
+private fun Header(vm: AppViewModel, s: Status?, link: LinkState, recording: Boolean, preheat: cz.prazicka.data.ManualPreheat.Ui?, compact: Boolean, process: Boolean, clock: RoastAnalysis.Clock, dtr: RoastAnalysis.Dtr?) {
     Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         val (label, bg, fg) = when {
             s == null -> Triple("Nepřipojeno", C.surface2, C.muted)
             s.state == RoasterState.HALTED -> Triple("Chyba", C.stop, Color.White)
             s.roast?.phase == "preheat" -> Triple("Předehřev", C.heatBg, C.btSoft)
-            s.roast?.phase == "cooling" || (manualCooling && !s.state.heating) -> Triple("Chlazení", C.coolBg, C.air)
+            s.state == RoasterState.RUNNING && !process -> Triple("Hoří", C.heatBg, C.btSoft)
             s.state == RoasterState.RUNNING -> Triple("Pražení", C.bt, C.bg)
             s.state.heating -> Triple(s.state.label, C.heatBg, C.btSoft)
             s.state == RoasterState.READY -> Triple("Připraveno", C.okBg, C.okText)
@@ -204,6 +209,7 @@ private fun Header(vm: AppViewModel, s: Status?, link: LinkState, recording: Boo
                 when {
                     s == null -> "Bez spojení s Portentou"
                     roast != null && roast.running -> roast.recipe
+                    s.state.heating && !process -> "Hořák zapálený – bez pražení"
                     s.state.heating -> "Ruční pražení"
                     roast?.phase == "loaded" -> "Nahraná receptura: ${roast?.recipe ?: ""}"
                     else -> "Pražička"
@@ -220,6 +226,7 @@ private fun Header(vm: AppViewModel, s: Status?, link: LinkState, recording: Boo
                     manualPre?.phase == cz.prazicka.data.ManualPreheat.Phase.HOLD -> "Předehřev – výdrž na ${fmt0(manualPre.target)} °C"
                     manualPre?.phase == cz.prazicka.data.ManualPreheat.Phase.DONE -> "Předehřev hotový – vsyp zrno"
                     roast != null && roast.running -> "Receptura · ${Texts.phase(roast.phase)} · ${Texts.mode(s.ctrl.mode)}"
+                    s.state.heating && !process -> "Plyn řídíš táhlem · pražení spustíš tlačítkem Spustit pražení"
                     s.state == RoasterState.RUNNING && !s.burner.power -> "Plyn vypnutý – pražení běží dál"
                     s.state.heating && s.ctrl.mode == "pid" -> "Předehřev – teplotu drží PID"
                     s.state.heating && s.ctrl.mode == "manual" -> "Ruční pražení – plyn, buben a odtah řídíš táhly"
@@ -244,6 +251,16 @@ private fun Header(vm: AppViewModel, s: Status?, link: LinkState, recording: Boo
                 Text("celkem", color = C.muted, fontSize = 11.sp)
                 Text(if (total != null) mmss(total) else "—", fontFamily = Mono, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
             }
+            // vývoj (DTR): podíl času od 1. cracku na celkovém čase od vsypání
+            if (dtr != null) {
+                Column(
+                    Modifier.clip(RoundedCornerShape(8.dp)).background(C.surface2).border(1.dp, C.bt, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 2.dp),
+                    horizontalAlignment = Alignment.End,
+                ) {
+                    Text("vývoj · ${mmss(dtr.devS)}", color = C.btSoft, fontSize = 11.sp, maxLines = 1)
+                    Text(String.format(java.util.Locale("cs"), "%.1f %%", dtr.pct), fontFamily = Mono, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = C.bt)
+                }
+            }
             if (clock.lap != null) {
                 Column(
                     Modifier.clip(RoundedCornerShape(8.dp)).background(C.heatBg).border(1.dp, C.ror, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 2.dp),
@@ -254,7 +271,7 @@ private fun Header(vm: AppViewModel, s: Status?, link: LinkState, recording: Boo
                 }
             }
         }
-        if (s != null && (s.state.heating || manualCooling) && s.roast?.running != true) {
+        if (s != null && process && s.roast?.running != true) {
             if (recording) Chip("● Záznam", C.recFg, border = C.recBorder)
             else Box(Modifier.clickable { vm.startRecordingNow() }) { Chip("Bez záznamu · zapnout", C.muted, border = C.line) }
         }
@@ -386,7 +403,7 @@ private fun step5(cur: Int, d: Int, allowZero: Boolean): Int {
  * Hodnota se posílá nejvýš 2× za sekundu a po puštění vždy poslední (API 3.2).
  */
 @Composable
-private fun ControlsCard(vm: AppViewModel, s: Status?, modifier: Modifier) {
+private fun ControlsCard(vm: AppViewModel, s: Status?, preheating: Boolean, modifier: Modifier) {
     val running = s?.state == RoasterState.RUNNING
     val heating = s?.state?.heating == true
     val canVfd = s != null && (s.state == RoasterState.READY || s.state == RoasterState.RUNNING)
@@ -400,12 +417,16 @@ private fun ControlsCard(vm: AppViewModel, s: Status?, modifier: Modifier) {
             Label(
                 when {
                     burnerOff -> "plyn vypnutý – pražení běží dál"
-                    auto -> "předehřev drží PID · posunutím plynu převezmeš ručně"
+                    auto -> "předehřev drží automat · posunutím plynu převezmeš ručně"
                     running -> if (gasOff) "ručně · plyn úplně vlevo = vypnout" else "ručně"
                     else -> ""
                 },
                 color = if (burnerOff) C.dangerText else C.muted,
             )
+        }
+        // během předehřevu (před vsypáním) jde ruční plyn vrátit zpět na automat
+        if (preheating && running && !auto && !burnerOff && vm.hasPid) {
+            SecondaryButton("Zpět na automat předehřevu", { vm.backToAuto() }, Modifier.fillMaxWidth(), color = C.bt, border = C.bt, height = 40.dp)
         }
         val gasActual = if (burnerOff) 0 else Math.round((s?.burner?.gas ?: 0.0).toFloat())
         ControlSlider(
@@ -572,6 +593,7 @@ private fun EventsCard(
     manualCooling: Boolean,
     useSecondCrack: Boolean,
     preheatDone: Boolean,
+    process: Boolean,
     onManualStart: () -> Unit,
     go: (Screen) -> Unit,
     modifier: Modifier,
@@ -579,8 +601,9 @@ private fun EventsCard(
     var confirmDrop by remember { mutableStateOf(false) }
     var noteOpen by remember { mutableStateOf(false) }
     val roast = s?.roast
-    val coolingManual = manualCooling && s != null && !s.state.heating && roast?.running != true
-    val idle = s == null || (!s.state.heating && roast?.phase != "cooling" && !coolingManual)
+    val idle = s == null || !s.state.heating
+    // hořák zapálený bez pražení (standby)
+    val standby = s != null && s.state.heating && !process
 
     Panel(modifier, padding = 12.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -589,7 +612,7 @@ private fun EventsCard(
             // fáze pražení – tady je víc vidět než pod tlačítkem Znovu zapálit
             val phaseText = when {
                 roast != null && roast.running -> Texts.phase(roast.phase)
-                coolingManual -> "Chlazení"
+                standby -> "Hořák bez pražení"
                 s != null && s.state.heating -> if (doneMarks.contains("charge")) "Pražení" else "Předehřev"
                 else -> null
             }
@@ -604,19 +627,18 @@ private fun EventsCard(
                 Text("Po restartu z chyby je ohřev zablokovaný. Potvrď, že je pražička v pořádku.", color = C.warnText)
                 PrimaryButton("Odblokovat ohřev", { vm.heatStop() }, Modifier.fillMaxWidth(), container = C.warn)
             }
-            coolingManual -> {
-                Text("Chlazení po pražení. Hořák je vypnutý, chlazení a míchač běží, buben a odtah také.", color = C.sp)
-                Text("Chlazení řídí aplikace – při výpadku spojení ho Portenta po 15 s zastaví.", color = C.muted, fontSize = 12.sp)
-                PrimaryButton("Konec chlazení", { vm.endManualCooling() }, Modifier.fillMaxWidth())
-            }
-            roast?.phase == "cooling" -> {
-                Text("Chlazení podle receptury. Chlazení a míchač běží, hořák je vypnutý.", color = C.sp)
-                PrimaryButton("Konec chlazení", { vm.recipeEnd() }, Modifier.fillMaxWidth())
+            standby -> {
+                Text("Hořák hoří bez pražení – plyn řídíš táhlem. Nic se nezaznamenává.", color = C.btSoft)
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    BigAction("Spustit pražení", "automat převezme předehřev", C.bt, C.bg, s?.state == RoasterState.RUNNING, Modifier.weight(1f), onManualStart)
+                    BigAction("Vypnout hořák", "bez pražení", C.surface3, C.text, true, Modifier.weight(0.7f)) { vm.heatStop() }
+                }
             }
             idle -> {
                 val ready = s?.state == RoasterState.READY
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BigAction("Spustit pražení", "předehřev drží PID, od vsypání ručně", C.bt, C.bg, ready, Modifier.weight(1f), onManualStart)
+                    BigAction("Spustit pražení", "předehřev drží automat, od vsypání ručně", C.bt, C.bg, ready, Modifier.weight(1f), onManualStart)
+                    BigAction("Zapálit", "jen hořák, bez pražení", C.surface3, C.text, ready, Modifier.weight(0.7f)) { vm.igniteOnly() }
                     if (cz.prazicka.Features.RECIPE_START) {
                         val loaded = roast?.phase == "loaded" && portentaRecipe != null
                         BigAction(
@@ -665,8 +687,8 @@ private fun EventsCard(
             title = { Text("Vysypáno?") },
             text = {
                 Text(
-                    if (recipe) "Portenta vypne hořák a spustí chlazení podle receptury."
-                    else "Hořák se vypne a pražení skončí. Chlazení a míchač se rozjedou, buben a odtah poběží dál. Chlazení ukončíš tlačítkem Konec chlazení.",
+                    if (recipe) "Portenta vypne hořák a receptura skončí. Záznam se uloží."
+                    else "Hořák se vypne, pražení skončí a záznam se uloží. Chlazení a míchač se rozjedou podle Nastavení a poběží, dokud je nevypneš na kartě Chlazení. Buben a odtah poběží dál.",
                 )
             },
             confirmButton = { TextButton(onClick = { confirmDrop = false; vm.roastMark("drop") }) { Text("Vysypáno", color = C.bt, fontWeight = FontWeight.Bold) } },

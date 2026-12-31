@@ -47,7 +47,7 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
         const val RAMP_HZ_S = 6.0
         const val LINK_TIMEOUT_MS = 15_000L
         const val PENDING_TIMEOUT_MS = 5_000L
-        const val COOL_HOLD_S = 600.0
+
         /** API 1.5: plyn během zapalovacího pulzu, délka pulzu, plyn po studeném zapálení. */
         const val IGNITION_GAS = 100.0
         const val IGNITION_PULSE_S = 5.0
@@ -181,7 +181,7 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
     private var preheatReachedMs: Long? = null
     private var overrideGas = false
     private val overrideVfd = BooleanArray(4)
-    private var coolNoLinkMs = 0L
+
 
     // ---- zapalování
     private var ignAttempt = 0
@@ -392,7 +392,7 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
         dirty = true
     }
 
-    private fun recipeRunning() = phase == "preheat" || phase == "roast" || phase == "cooling"
+    private fun recipeRunning() = phase == "preheat" || phase == "roast"
 
     private fun endRecipe(how: String) {
         if (recipe != null && recipeRunning()) {
@@ -558,10 +558,6 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
                 halt(7, "vypadek spojeni (panika)") {
                     vfdCmd[0] = 100.0; vfdCmd[1] = 100.0
                 }
-            }
-            phase == "cooling" -> {
-                coolNoLinkMs = 0
-                event("warn", "link", "vypadek spojeni pri chlazeni – chlazeni dobehne")
             }
             state == "READY" -> {
                 for (i in 0..3) vfdCmd[i] = 0.0
@@ -1001,21 +997,6 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
                     }
                 }
             }
-            "cooling" -> {
-                val cool = r.obj("cool")
-                if (!overrideVfd[2]) vfdCmd[2] = cool?.dbl("cooler") ?: vfdCmd[2]
-                if (!overrideVfd[3]) vfdCmd[3] = cool?.dbl("coolfan") ?: vfdCmd[3]
-                // API 15.4: chlazení receptury s míchačem a bez ventilátoru – ventilátor na 100 %
-                if (vfdCmd[2] > 0.0 && vfdCmd[3] <= 0.0 && !overrideVfd[3]) vfdCmd[3] = 100.0
-                if (linkLost) {
-                    coolNoLinkMs += (dt * 1000).toLong()
-                    if (coolNoLinkMs >= (COOL_HOLD_S * 1000).toLong()) {
-                        for (i in 0..3) vfdCmd[i] = 0.0
-                        endRecipe("end")
-                        event("warn", "link", "chlazeni bez spojeni skoncilo – menice zastaveny")
-                    }
-                }
-            }
         }
     }
 
@@ -1081,8 +1062,8 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
             "recipe_start" -> { cmdRecipeStart(); null to null }
             "roast_event" -> { cmdRoastEvent(o); null to null }
             "recipe_end" -> {
-                requireState(phase == "cooling", "recipe_end jen pri chlazeni")
-                endRecipe("end"); dirty = true
+                // API 1.16: fáze chlazení zanikla, recipe_end ve fázi loaded je ok bez účinku
+                requireState(phase == "loaded", "recipe_end jen u nahrane receptury")
                 null to null
             }
             "sim_flame" -> {
@@ -1392,12 +1373,12 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
                 burnerOff()
                 flame = 0
                 mode = "manual"
-                phase = "cooling"
                 dropReady = false
                 beans = 0.0
-                coolNoLinkMs = 0
                 setState("READY")
                 event("info", "roast", "vysypano") { put("roast_event", "drop"); put("roast_t", r1(t)); put("run", run) }
+                // API 1.16: vysypání recepturu ukončí, měniče zůstanou na posledních hodnotách
+                endRecipe("end")
             }
             else -> {
                 requireState(phase == "roast", "znacky jen pri prazeni")
@@ -1469,7 +1450,7 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
             put("ignition_window_s", 15); put("reignite_window_s", 30)
             putJsonArray("temp_period_ms") { add(250); add(15000); add(2000) }
             put("sp_default", SP_DEFAULT)
-            put("link_timeout_s", 15); put("cool_hold_s", COOL_HOLD_S.toInt()); put("ror_window_s", ROR_WINDOW_S.toInt()); put("status_period_ms", 500)
+            put("link_timeout_s", 15); put("ror_window_s", ROR_WINDOW_S.toInt()); put("status_period_ms", 500)
         }
     }
 
@@ -1534,7 +1515,7 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
             val rid = r.str("id")
             if (rid == null) put("recipe_id", JsonNull) else put("recipe_id", rid)
             val t = roastT()
-            if (t == null || (phase != "roast" && phase != "cooling")) put("t", JsonNull) else put("t", r1(t))
+            if (t == null || phase != "roast") put("t", JsonNull) else put("t", r1(t))
             val pl = preheatLeft()
             if (pl == null) put("preheat_left_s", JsonNull) else put("preheat_left_s", r1(pl))
             put("charge_ready", phase == "preheat" && chargeReady)

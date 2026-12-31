@@ -93,6 +93,33 @@ object RoastAnalysis {
         return Clock((end - charge.t).coerceAtLeast(0.0), (end - from.t).coerceAtLeast(0.0), from.event)
     }
 
+    /** Vývoj (DTR, jako v Artisanu): podíl času od začátku 1. cracku na celkovém čase od vsypání. */
+    data class Dtr(val pct: Double, val devS: Double)
+
+    /**
+     * DTR = (konec − 1. crack) ÷ (konec − vsypání) × 100 %, konec = vysypání, během pražení aktuální čas [now].
+     * Null bez vsypání nebo 1. cracku.
+     */
+    fun dtr(marks: List<Mark>, now: Double): Dtr? {
+        val charge = marks.firstOrNull { it.event == "charge" } ?: return null
+        val fc = marks.firstOrNull { it.event == "fc_start" && it.t >= charge.t } ?: return null
+        val end = marks.firstOrNull { it.event == "drop" && it.t >= charge.t }?.t ?: now
+        val total = end - charge.t
+        if (total <= 0.0) return null
+        val dev = (end - fc.t).coerceAtLeast(0.0)
+        return Dtr(dev / total * 100.0, dev)
+    }
+
+    /**
+     * Kam nakreslit popisek v grafu: posune ho dovnitř plochy [width]×[height], nebo vrátí null, když se
+     * nevejde. Kreslení textu mimo plochu Android neumí (aplikace by spadla, např. při přiblížení grafu).
+     */
+    fun labelAt(x: Float, y: Float, width: Float, height: Float, minRoom: Float = 12f): Pair<Float, Float>? {
+        if (width <= minRoom || height <= minRoom) return null
+        if (x.isNaN() || y.isNaN() || x >= width - minRoom || y >= height - minRoom) return null
+        return x.coerceAtLeast(0f) to y.coerceAtLeast(0f)
+    }
+
     /** Úseky mezi událostmi – jejich délky se vypisují do grafu. */
     fun segments(marks: List<Mark>): List<Segment> = lapMarks(marks).zipWithNext { a, b -> Segment(a, b) }
 

@@ -64,4 +64,36 @@ class RecordMidRoastTest {
         assertTrue(tail.zipWithNext().all { (a, b) -> b > a && b - a < 2.0 })
         assertTrue(tail.last() >= span)
     }
+
+    @Test
+    fun zapalitBezPrazeniPakSpustitPrazeni() {
+        assertTrue(send("hello") { put("token", "simulace-test"); put("app", "0.2.1-test.1"); put("proto", 1) }.bool("ok") == true)
+        var t = 0
+        while (t < 60 && Status.parse(sim.statusJson()).state != RoasterState.READY) { second(); t++ }
+        // Zapálit: bez záznamu
+        rec.nextManualChoice = false
+        send("heat_start")
+        repeat(40) { second() }
+        assertEquals(null, rec.current.value)
+        assertTrue(Status.parse(sim.statusJson()).state == RoasterState.RUNNING)
+        // Spustit pražení za hoření: graf od 0, značka Předehřev, nový záznam
+        rec.beginRoastWhileHeating(record = true)
+        repeat(10) { second() }
+        val r = rec.current.value
+        assertNotNull(r); r!!
+        assertTrue(r.samples.first().t < 1.0)
+        assertTrue(r.marks.any { it.event == "preheat" })
+        val run = cz.prazicka.data.liveRun(rec.live.value, rec.liveMarks.value)!!
+        assertTrue("živý graf i záznam začínají spuštěním pražení", run.samples.last().t < 15.0)
+        // vysypání: hořák off → záznam končí, graf končí vysypáním
+        rec.addLocalMark("charge")
+        repeat(5) { second() }
+        rec.addLocalMark("drop")
+        send("heat_stop")
+        repeat(5) { second() }
+        assertEquals("záznam se uloží vysypáním", null, rec.current.value)
+        assertEquals(1, saved.size)
+        val afterDrop = cz.prazicka.data.liveRun(rec.live.value, rec.liveMarks.value)!!
+        assertTrue("graf po vysypání nepokračuje", afterDrop.samples.all { it.state != "READY" })
+    }
 }

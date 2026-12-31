@@ -84,4 +84,27 @@ class RoastAnalysisTest {
         val m = listOf(Mark("charge", 0.0, null), Mark("maillard", 200.0, null), Mark("tp", 90.0, null))
         assertEquals(listOf("charge", "tp"), RoastAnalysis.segments(m).map { it.from.event })
     }
+
+    @Test
+    fun vyvojDtr() {
+        val m = mutableListOf(Mark("charge", 0.0, null))
+        assertNull(RoastAnalysis.dtr(m, 300.0))
+        m += Mark("fc_start", 480.0, null)
+        // během pražení do aktuálního času: (540-480)/540
+        assertEquals(60.0 / 540.0 * 100.0, RoastAnalysis.dtr(m, 540.0)!!.pct, 0.001)
+        m += Mark("drop", 600.0, null)
+        val d = RoastAnalysis.dtr(m, 900.0)!!
+        assertEquals(20.0, d.pct, 0.001) // příklad z Artisanu: crack 8:00, vysypání 10:00
+        assertEquals(120.0, d.devS, 0.001)
+    }
+
+    @Test
+    fun popiskyMimoPlochuSeNekresli() {
+        assertNull(RoastAnalysis.labelAt(1200f, 10f, 1000f, 500f))
+        assertNull(RoastAnalysis.labelAt(10f, 600f, 1000f, 500f))
+        assertNull(RoastAnalysis.labelAt(995f, 10f, 1000f, 500f))
+        assertNull(RoastAnalysis.labelAt(Float.NaN, 10f, 1000f, 500f))
+        assertEquals(0f to 20f, RoastAnalysis.labelAt(-300f, 20f, 1000f, 500f))
+        assertEquals(100f to 20f, RoastAnalysis.labelAt(100f, 20f, 1000f, 500f))
+    }
 }

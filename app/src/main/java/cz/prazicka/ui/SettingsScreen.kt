@@ -198,12 +198,15 @@ fun SettingsScreen(vm: AppViewModel, go: (Screen) -> Unit) {
                     CheckRow("Zvuk výzvy ke vsypání a vysypání", settings.soundPrompts) { v -> vm.updateSettings { it.copy(soundPrompts = v) } }
                     CheckRow("Zvuk při ztrátě spojení", settings.soundLink) { v -> vm.updateSettings { it.copy(soundLink = v) } }
                     CheckRow("Zaznamenávat ruční pražení (výchozí odpověď v dialogu)", settings.recordManual) { v -> vm.updateSettings { it.copy(recordManual = v) } }
-                    Label("Chlazení po vysypání při ručním pražení", size = 13.sp)
+                    Label("Chlazení po vysypání (spustí se vysypáním, vypínáš ho sám)", size = 13.sp)
                     Label("Míchač")
                     Segmented(listOf(30, 60, 80, 100).map { it.toString() to "$it %" }, settings.manualCooler.toString(), { v -> vm.updateSettings { it.copy(manualCooler = v.toInt()) } }, Modifier.fillMaxWidth())
                     Label("Chlazení (chladicí ventilátor)")
                     Segmented(listOf(50, 80, 100).map { it.toString() to "$it %" }, settings.manualCoolfan.toString(), { v -> vm.updateSettings { it.copy(manualCoolfan = v.toInt()) } }, Modifier.fillMaxWidth())
                     CheckRow("Používat 2. crack (tlačítko v událostech)", settings.useSecondCrack) { v -> vm.updateSettings { it.copy(useSecondCrack = v) } }
+                    Label("Buben a odtah při zapálení (Zapálit i Spustit pražení)", size = 13.sp)
+                    NumStepper("Buben", settings.igniteDrumPct, "%", 10, 100, 5) { v -> vm.updateSettings { it.copy(igniteDrumPct = v) } }
+                    NumStepper("Odtah", settings.igniteExhaustPct, "%", 10, 100, 5) { v -> vm.updateSettings { it.copy(igniteExhaustPct = v) } }
                     Label("Plyn po vsypání (od vsypání se praží ručně)", size = 13.sp)
                     Segmented(
                         listOf("pid" to "Jako automat před vsypáním", "fixed" to "Pevná hodnota"),

@@ -37,8 +37,6 @@ data class Recipe(
     val vfd: List<VfdPoint>,
     val dropBt: Double,
     val dropTMax: Int,
-    val coolCooler: Int,
-    val coolFan: Int,
     val notes: String = "",
     val updatedAt: Long = System.currentTimeMillis(),
 ) {
@@ -71,10 +69,7 @@ data class Recipe(
             put("bt", r1(dropBt))
             put("t_max", dropTMax)
         }
-        putJsonObject("cool") {
-            put("cooler", coolCooler)
-            put("coolfan", coolFan)
-        }
+        // chlazení není součástí receptury (API 1.16, 15.6)
     }
 
     fun toStorageJson(): JsonObject = buildJsonObject {
@@ -86,7 +81,6 @@ data class Recipe(
     companion object {
         fun fromJson(o: JsonObject): Recipe? = try {
             val drop = o.obj("drop")
-            val cool = o.obj("cool")
             Recipe(
                 id = o.str("id") ?: UUID.randomUUID().toString().take(8),
                 name = o.str("name") ?: "Bez názvu",
@@ -108,8 +102,6 @@ data class Recipe(
                 } ?: emptyList(),
                 dropBt = drop?.dbl("bt") ?: 200.0,
                 dropTMax = drop?.lng("t_max")?.toInt() ?: 720,
-                coolCooler = cool?.lng("cooler")?.toInt() ?: 60,
-                coolFan = cool?.lng("coolfan")?.toInt() ?: 100,
                 notes = o.str("notes") ?: "",
                 updatedAt = o.lng("updated_at") ?: System.currentTimeMillis(),
             )
@@ -128,8 +120,6 @@ data class Recipe(
             vfd = listOf(VfdPoint(0, 80, 50, 0, 0), VfdPoint(300, 80, 70, 0, 0)),
             dropBt = 198.0,
             dropTMax = 720,
-            coolCooler = 60,
-            coolFan = 100,
         )
     }
 }
@@ -222,12 +212,7 @@ object RecipeValidator {
         num(drop, "bt", 50.0, 260.0, "drop.bt").second?.let { return it }
         num(drop, "t_max", 60.0, 1800.0, "drop.t_max").second?.let { return it }
         if (!isInt(drop["t_max"])) return RecipeError("drop.t_max", "drop.t_max musí být celé číslo")
-        val cool = r.obj("cool") ?: return RecipeError("cool", "chybí chlazení")
-        for (k in listOf("cooler", "coolfan")) {
-            val (v, e) = num(cool, k, 0.0, 100.0, "cool.$k")
-            if (e != null) return e
-            if (!pctOk(v!!, true)) return RecipeError("cool.$k", "cool.$k musí být 0 nebo 10–100 %")
-        }
+        // `cool` už v receptuře není (API 1.16); starší receptura ho může mít – ignoruje se
         return null
     }
 }

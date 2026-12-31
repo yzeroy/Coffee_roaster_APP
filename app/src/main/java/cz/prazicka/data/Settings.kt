@@ -45,6 +45,9 @@ data class AppSettings(
      * „fixed“ = pevná hodnota [gasAfterChargePct]. Logika je v [cz.prazicka.AppViewModel.gasAfterCharge].
      */
     val gasAfterCharge: String = "pid",
+    /** Rychlost bubnu a odtahu (%), na kterou aplikace měniče rozjede před zapálením (Zapálit i Spustit pražení). */
+    val igniteDrumPct: Int = 80,
+    val igniteExhaustPct: Int = 80,
     val gasAfterChargePct: Int = 50,
 )
 
@@ -76,6 +79,8 @@ class SettingsStore(context: Context) {
         bottomBand = prefs.getInt("bottom_band", 16),
         useSecondCrack = prefs.getBoolean("use_second_crack", true),
         gasAfterCharge = prefs.getString("gas_after_charge", "pid") ?: "pid",
+        igniteDrumPct = prefs.getInt("ignite_drum_pct", 80),
+        igniteExhaustPct = prefs.getInt("ignite_exhaust_pct", 80),
         gasAfterChargePct = prefs.getInt("gas_after_charge_pct", 50),
     )
 
@@ -101,6 +106,8 @@ class SettingsStore(context: Context) {
             .putInt("bottom_band", s.bottomBand)
             .putBoolean("use_second_crack", s.useSecondCrack)
             .putString("gas_after_charge", s.gasAfterCharge)
+            .putInt("ignite_drum_pct", s.igniteDrumPct)
+            .putInt("ignite_exhaust_pct", s.igniteExhaustPct)
             .putInt("gas_after_charge_pct", s.gasAfterChargePct)
             .apply()
         _settings.value = s

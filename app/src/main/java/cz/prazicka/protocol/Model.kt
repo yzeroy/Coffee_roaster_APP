@@ -55,7 +55,7 @@ data class Roast(
     val overrideGas: Boolean,
     val overrideVfd: List<Boolean>,
 ) {
-    val running: Boolean get() = phase == "preheat" || phase == "roast" || phase == "cooling"
+    val running: Boolean get() = phase == "preheat" || phase == "roast"
 }
 
 /** Stav simulovaného kanálu teploty: null = sleduje model, "neplatná" = drží neplatné čtení, jinak hodnota. */

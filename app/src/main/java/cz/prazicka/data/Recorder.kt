@@ -35,10 +35,11 @@ fun liveRun(live: List<Sample>, marks: List<Mark>): LiveRun? {
     var from = lastHeat
     while (from > 0 && live[from - 1].state in heatingStates) from--
     val t0 = live[from].t
-    // značka Předehřev vzniká při stisku tlačítka, chvíli před začátkem ohřevu
+    // značka Předehřev vzniká při stisku tlačítka, chvíli před začátkem ohřevu;
+    // graf končí koncem ohřevu (vysypáním) – chlazení do grafu nepatří
     return LiveRun(
         t0,
-        live.subList(from, live.size).map { it.copy(t = it.t - t0) },
+        live.subList(from, lastHeat + 1).map { it.copy(t = it.t - t0) },
         marks.filter { it.t >= t0 - 30.0 }.map { it.copy(t = (it.t - t0).coerceAtLeast(0.0)) },
     )
 }
@@ -188,6 +189,18 @@ class Recorder(private val appVersion: String, private val onFinished: (RoastRec
         return true
     }
 
+    /**
+     * Spuštění pražení za hoření (po „Zapálit“ bez pražení): graf začne znovu od 0, značka Předehřev
+     * a podle volby nový záznam – stejně jako při spuštění pražení z klidu.
+     */
+    fun beginRoastWhileHeating(record: Boolean) {
+        val s = lastStatus ?: return
+        if (!s.state.heating) return
+        resetGraph()
+        if (record && _current.value == null) start(s)
+        markAtStart("preheat")
+    }
+
     fun finish() {
         val r = _current.value ?: return
         _current.value = null
@@ -276,7 +289,13 @@ class Recorder(private val appVersion: String, private val onFinished: (RoastRec
 
     /** Smaže poslední značku jen v záznamu (Portenta značky nevrací). */
     fun removeLastMark(): Mark? {
-        val r = _current.value ?: return null
+        val r = _current.value
+        if (r == null) {
+            // bez záznamu jen v živém grafu
+            val lm = _liveMarks.value.lastOrNull { it.event !in fixedMarks } ?: return null
+            _liveMarks.value = _liveMarks.value - lm
+            return lm
+        }
         val m = r.marks.lastOrNull { it.event !in fixedMarks } ?: return null
         _current.value = r.copy(marks = r.marks - m)
         _liveMarks.value.lastOrNull { it.event == m.event }?.let { lm -> _liveMarks.value = _liveMarks.value - lm }
@@ -315,11 +334,6 @@ object RecipeFromRecord {
         val preheatS = holdMark?.let { (charge - it.t).toInt().coerceIn(0, 3600) } ?: 60
         val preheatTarget = r.samples.lastOrNull { it.t <= charge && it.sp != null }?.sp
 
-        val after = r.samples.filter { it.t > drop + 5 }
-        fun coolPct(i: Int): Int? = after.mapNotNull { s -> (s.vfdCmd.getOrNull(i) ?: s.vfd.getOrNull(i)) }.maxOrNull()
-            ?.let { pct(it, allowZero = true) }?.takeIf { it > 0 }
-        val cooler = coolPct(2) ?: 60
-        val fan = coolPct(3) ?: 100
 
         val recipe = Recipe(
             name = name.take(32),
@@ -331,8 +345,6 @@ object RecipeFromRecord {
             vfd = rows,
             dropBt = Math.round(at(drop).bt ?: 200.0).toDouble().coerceIn(50.0, 260.0),
             dropTMax = (end + 60).coerceIn(60, 1800),
-            coolCooler = cooler,
-            coolFan = fan,
             notes = "Vytvořeno ze záznamu ${r.id}",
         )
         return recipe
