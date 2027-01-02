@@ -39,7 +39,11 @@ data class AppSettings(
     /** Pás na spodním okraji obrazovky (dp) – aby ovládání nebylo až u hrany displeje. */
     val bottomBand: Int = 16,
     /** Tlačítko 2. crack – jde vypnout, když se 2. crack nepoužívá. */
-    val useSecondCrack: Boolean = true,
+    /**
+     * Tlačítka událostí skrytá na obrazovce Pražení (Nastavení → Tlačítka událostí). Jde skrýt obrat,
+     * Maillard, konec Maillarda, 1. crack, konec 1. cracku a 2. crack; vsypání, vysypání, poznámka a smazání zůstávají.
+     */
+    val hiddenEvents: Set<String> = emptySet(),
     /**
      * Plyn po vsypání (verze 0.2): „pid“ = jako automat těsně před vsypáním (poslední výstup PID),
      * „fixed“ = pevná hodnota [gasAfterChargePct]. Logika je v [cz.prazicka.AppViewModel.gasAfterCharge].
@@ -77,7 +81,9 @@ class SettingsStore(context: Context) {
         manualCooler = prefs.getInt("manual_cooler", 60),
         manualCoolfan = prefs.getInt("manual_coolfan", 100),
         bottomBand = prefs.getInt("bottom_band", 16),
-        useSecondCrack = prefs.getBoolean("use_second_crack", true),
+        // dřívější volba „Používat 2. crack“ se převezme, dokud si obsluha nevybere tlačítka sama
+        hiddenEvents = prefs.getStringSet("hidden_events", null)
+            ?: if (prefs.getBoolean("use_second_crack", true)) emptySet() else setOf("sc_start"),
         gasAfterCharge = prefs.getString("gas_after_charge", "pid") ?: "pid",
         igniteDrumPct = prefs.getInt("ignite_drum_pct", 80),
         igniteExhaustPct = prefs.getInt("ignite_exhaust_pct", 80),
@@ -104,7 +110,7 @@ class SettingsStore(context: Context) {
             .putInt("manual_cooler", s.manualCooler)
             .putInt("manual_coolfan", s.manualCoolfan)
             .putInt("bottom_band", s.bottomBand)
-            .putBoolean("use_second_crack", s.useSecondCrack)
+            .putStringSet("hidden_events", s.hiddenEvents)
             .putString("gas_after_charge", s.gasAfterCharge)
             .putInt("ignite_drum_pct", s.igniteDrumPct)
             .putInt("ignite_exhaust_pct", s.igniteExhaustPct)

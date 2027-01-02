@@ -137,7 +137,7 @@ fun RoastScreen(vm: AppViewModel, go: (Screen) -> Unit) {
             Row(Modifier.height(bottomH).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
                 ControlsCard(vm, s, process && !charged, Modifier.weight(1.25f).widthIn(max = 560.dp).fillMaxHeight())
                 CoolingCard(vm, s, Modifier.width(if (compact) 150.dp else 180.dp).fillMaxHeight())
-                EventsCard(vm, s, connected, shownMarks.map { it.event }, portentaRecipe, manualCooling, settings.useSecondCrack, preheat?.phase == cz.prazicka.data.ManualPreheat.Phase.DONE, process, onManualStart = { showStart = true }, go = go, modifier = Modifier.weight(1.3f).fillMaxHeight())
+                EventsCard(vm, s, connected, shownMarks.map { it.event }, portentaRecipe, manualCooling, settings.hiddenEvents, preheat?.phase == cz.prazicka.data.ManualPreheat.Phase.DONE, process, onManualStart = { showStart = true }, go = go, modifier = Modifier.weight(1.3f).fillMaxHeight())
             }
         }
     }
@@ -340,8 +340,9 @@ private fun ValuesPanel(vm: AppViewModel, s: Status?, modifier: Modifier) {
         // aktuální teplota a vedle ní nastavená: v automatu cíl, v ručním režimu měkký strop (API 8.4a)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.weight(1f)) {
-                Text(fmt1(s?.temps?.bt), fontFamily = Mono, fontSize = 46.sp, fontWeight = FontWeight.SemiBold, color = C.bt, maxLines = 1)
-                Text("°C", color = C.muted, fontSize = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 4.dp))
+                // čtyři číslice (210,3) se nesmí zalomit – písmo se zmenší
+                FitText(fmt1(s?.temps?.bt), 46.sp, Modifier.weight(1f, fill = false), color = C.bt, fontFamily = Mono, fontWeight = FontWeight.SemiBold, minSize = 24.sp)
+                Text("°C", color = C.muted, fontSize = 18.sp, maxLines = 1, modifier = Modifier.padding(bottom = 10.dp, start = 4.dp))
             }
             SetTempBox(vm, s)
         }
@@ -351,8 +352,8 @@ private fun ValuesPanel(vm: AppViewModel, s: Status?, modifier: Modifier) {
         ) {
             Text("RoR", color = C.muted, fontSize = 13.sp)
             Spacer1()
-            Text(fmt1(s?.temps?.ror), fontFamily = Mono, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = C.ror)
-            Text(" °C/min", color = C.muted, fontSize = 12.sp)
+            FitText(fmt1(s?.temps?.ror), 24.sp, Modifier.weight(1f, fill = false), color = C.ror, fontFamily = Mono, fontWeight = FontWeight.SemiBold, minSize = 14.sp)
+            Text(" °C/min", color = C.muted, fontSize = 12.sp, maxLines = 1)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ValueBox("Plyn", if (s?.burner?.power == true) fmt0(s?.burner?.gas) + " %" else "—", Modifier.weight(1f))
@@ -712,7 +713,7 @@ private fun EventsCard(
     doneMarks: List<String>,
     portentaRecipe: Recipe?,
     manualCooling: Boolean,
-    useSecondCrack: Boolean,
+    hiddenEvents: Set<String>,
     preheatDone: Boolean,
     process: Boolean,
     onManualStart: () -> Unit,
@@ -776,7 +777,8 @@ private fun EventsCard(
             else -> {
                 // vše zapisuje obsluha (verze 0.2 nic nezapisuje sama); 2. crack jde v Nastavení skrýt
                 val charged = doneMarks.contains("charge")
-                val items = markEvents.filter { it.first != "sc_start" || useSecondCrack }.map { (k, l) -> Triple(k, l, doneMarks.contains(k)) }
+                // skrytá tlačítka (Nastavení → Tlačítka událostí); vsypání a vysypání jsou vždy
+                val items = markEvents.filter { it.first !in hiddenEvents || it.first == "charge" || it.first == "drop" }.map { (k, l) -> Triple(k, l, doneMarks.contains(k)) }
                 // typ seznamu výslovně, aby lambdy byly @Composable (jinak je překladač odvodí jako obyčejné funkce)
                 val buttons = ArrayList<@Composable (Modifier) -> Unit>()
                 items.forEach { (key, label, done) ->

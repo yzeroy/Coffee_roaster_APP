@@ -6,7 +6,7 @@ plugins {
 }
 
 // Verze aplikace. Číslo sestavení (versionCode) dodává GitHub Actions, lokálně 1.
-val appVersionName = "0.3.0"
+val appVersionName = "0.3.1"
 val ciVersionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
 // Při vydání z tagu (v0.1.0 / v0.1.0-test.3) musí verze aplikace přesně odpovídat tagu,
 // jinak by kontrola aktualizací porovnávala nesouhlasná čísla.

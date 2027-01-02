@@ -32,6 +32,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
@@ -40,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -390,8 +392,36 @@ fun ValueBox(label: String, value: String, modifier: Modifier = Modifier, color:
             .padding(10.dp),
     ) {
         Label(label)
-        Text(value, color = color, fontFamily = Mono, fontSize = size, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        FitText(value, size, color = color, fontFamily = Mono, fontWeight = FontWeight.SemiBold)
     }
+}
+
+/**
+ * Text vždy na jednom řádku: když se nevejde, písmo se postupně zmenší (nejvýš na [minSize]).
+ * Když je text zase kratší, začne se znovu od [maxSize]. Do doby, než velikost sedí, se nekreslí (bez blikání).
+ */
+@Composable
+fun FitText(
+    text: String,
+    maxSize: TextUnit,
+    modifier: Modifier = Modifier,
+    color: Color = C.text,
+    fontFamily: FontFamily? = null,
+    fontWeight: FontWeight? = null,
+    minSize: TextUnit = 10.sp,
+) {
+    var size by remember(text.length, maxSize) { mutableStateOf(maxSize) }
+    var ready by remember(text.length, maxSize) { mutableStateOf(false) }
+    Text(
+        text,
+        modifier.drawWithContent { if (ready) drawContent() },
+        color = color, fontFamily = fontFamily, fontWeight = fontWeight, fontSize = size,
+        maxLines = 1, softWrap = false,
+        onTextLayout = { r ->
+            if (r.didOverflowWidth && size.value > minSize.value) size = (size.value * 0.92f).sp
+            else ready = true
+        },
+    )
 }
 
 @Composable

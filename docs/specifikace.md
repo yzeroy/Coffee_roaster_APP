@@ -74,6 +74,7 @@ Obrazovka má tři části: graf, panel hodnot se záhlavím a ovládání (táh
 - **Reset grafu**: smaže dosavadní průběh a začne čas znovu od 0. S potvrzením. Když běží záznam, dosavadní část se ze záznamu odstraní. Na řízení pražičky nemá vliv.
 
 **Panel hodnot a záhlaví**
+- Čísla na panelu jsou vždy na jednom řádku: když se nevejdou (např. 210,3 °C vedle okénka s cílem / stropem), písmo se samo zmenší.
 - Velké číslo: teplota zrna a RoR zrna. Menší: odtah (komín), RoR odtahu, vzduch (okolí), plyn.
 - Stav automatu česky (např. „Připraveno“, „Zapalování“, „Předehřev“, „Pražení“, „Chyba“).
 - V záhlaví vedle názvu:
@@ -181,7 +182,7 @@ Není v levé liště, otevírá se z **Nastavení → Diagnostika**.
 - Zvuky výzev, jednotky času v grafu, výchozí viditelnost křivek.
 - **Kalibrace PID** (bod 4.3) a **Diagnostika** (bod 4.5) – otevírají se odsud.
 - „Ukládat ruční pražení“ – výchozí odpověď v dialogu před ručním pražením.
-- Používat 2. crack (skryje tlačítko, když se 2. crack nepraží).
+- **Tlačítka událostí při pražení**: zaškrtávátka pro Obrat, Maillard, Konec Maillarda, 1. crack, Konec 1. cracku a 2. crack (výchozí vše zapnuto; dřívější volba „Používat 2. crack“ se převezme). Vsypání, Vysypání, Poznámka a Smazat značku jsou vždy. Skrytá tlačítka se nezobrazí a ostatní se rozloží do uvolněného místa; stopky nulují jen zobrazené události; bez 1. cracku se nepočítá vývoj (DTR). Uložené záznamy se nemění.
 - **Plyn po vsypání**: „jako automat těsně před vsypáním“ (výchozí) nebo „pevná hodnota“ (5–100 % po 5 %).
 - **Buben a odtah při zapálení** (10–100 % po 5 %, výchozí 80 %) – pro Zapálit i Spustit pražení.
 - Chlazení po vysypání: rychlost Míchače a Chlazení.

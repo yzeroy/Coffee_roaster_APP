@@ -242,7 +242,15 @@ fun SettingsScreen(vm: AppViewModel, go: (Screen) -> Unit) {
                     Segmented(listOf(30, 60, 80, 100).map { it.toString() to "$it %" }, settings.manualCooler.toString(), { v -> vm.updateSettings { it.copy(manualCooler = v.toInt()) } }, Modifier.fillMaxWidth())
                     Label("Chlazení (chladicí ventilátor)")
                     Segmented(listOf(50, 80, 100).map { it.toString() to "$it %" }, settings.manualCoolfan.toString(), { v -> vm.updateSettings { it.copy(manualCoolfan = v.toInt()) } }, Modifier.fillMaxWidth())
-                    CheckRow("Používat 2. crack (tlačítko v událostech)", settings.useSecondCrack) { v -> vm.updateSettings { it.copy(useSecondCrack = v) } }
+                    Label("Tlačítka událostí při pražení (Vsypání, Vysypání, Poznámka a Smazat značku jsou vždy)", size = 13.sp)
+                    listOf(
+                        "tp" to "Obrat", "maillard" to "Maillard", "maillard_end" to "Konec Maillarda",
+                        "fc_start" to "1. crack (bez něj se nepočítá vývoj / DTR)", "fc_end" to "Konec 1. cracku", "sc_start" to "2. crack",
+                    ).forEach { (k, label) ->
+                        CheckRow(label, k !in settings.hiddenEvents) { v ->
+                            vm.updateSettings { it.copy(hiddenEvents = if (v) it.hiddenEvents - k else it.hiddenEvents + k) }
+                        }
+                    }
                     Label("Buben a odtah při zapálení (Zapálit i Spustit pražení)", size = 13.sp)
                     NumStepper("Buben", settings.igniteDrumPct, "%", 10, 100, 5) { v -> vm.updateSettings { it.copy(igniteDrumPct = v) } }
                     NumStepper("Odtah", settings.igniteExhaustPct, "%", 10, 100, 5) { v -> vm.updateSettings { it.copy(igniteExhaustPct = v) } }
