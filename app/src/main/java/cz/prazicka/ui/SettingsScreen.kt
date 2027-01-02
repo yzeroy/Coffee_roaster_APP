@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -53,6 +55,7 @@ fun SettingsScreen(vm: AppViewModel, go: (Screen) -> Unit) {
     val update by vm.update.collectAsState()
     val link by vm.link.collectAsState()
     val heating by vm.heating.collectAsState()
+    val ctrlCfg by vm.ctrlCfg.collectAsState()
     val recipes by vm.recipes.collectAsState()
     val records by vm.records.collectAsState()
     val context = LocalContext.current
@@ -121,6 +124,42 @@ fun SettingsScreen(vm: AppViewModel, go: (Screen) -> Unit) {
                         CheckRow("Kontrolovat při spuštění aplikace", settings.checkUpdatesOnStart) { v -> vm.updateSettings { it.copy(checkUpdatesOnStart = v) } }
                     }
                     Label("Stahuje se z GitHub Releases (${BuildConfig.GITHUB_REPO}). Android instalaci vždy nechá potvrdit. Během ohřevu se aktualizace neinstaluje. Receptury a záznamy zůstanou zachované.")
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(C.line))
+                    // přepínání variant (spec 8b): dvě samostatné aplikace vedle sebe
+                    val other = if (BuildConfig.IS_TEST) "provozní (větev main)" else "testovací (větev test)"
+                    Text("Varianta aplikace", fontWeight = FontWeight.SemiBold)
+                    Label("Provozní a testovací jsou dvě samostatné aplikace vedle sebe, každá má svá data. Přepnutí stáhne poslední vydání druhé větve a nabídne instalaci. Data přeneseš zálohou (Záloha níže → v druhé aplikaci Obnovit), token zadáš znovu.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SecondaryButton(
+                            if (heating) "Během ohřevu nelze" else "Nainstalovat $other",
+                            { vm.switchVariant() }, Modifier.weight(1f), enabled = !heating && update.progress == null,
+                        )
+                        if (vm.otherVariantInstalled()) SecondaryButton("Otevřít $other", { vm.openOtherVariant() }, Modifier.weight(1f))
+                    }
+                    update.progress?.let { p -> if (update.latest == null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth(), color = C.ok, trackColor = C.surface3) }
+                }
+
+                // řízení teploty – uloženo v Portentě, platí i bez tabletu (API 8.4a)
+                Panel(Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SectionTitle("Řízení teploty (automat, strop)")
+                        Spacer1()
+                        val cfg = ctrlCfg
+                        if (cfg != null) Label(if (cfg.saved) "uloženo v Portentě ✓" else "ukládám do Portenty…", color = if (cfg.saved) C.okText else C.warnText)
+                    }
+                    val cfg = ctrlCfg
+                    if (cfg == null || !vm.canOnOff) {
+                        Label(if (link is LinkState.Connected) "Firmware zatím neumí bang-bang ani měkký strop (chybí funkce onoff / ceiling)." else "Nastavení je uložené v Portentě – připoj se k ní.")
+                    } else {
+                        Segmented(
+                            listOf("pid" to "PID (plynule)", "onoff" to "Bang-bang (zap / vyp)"),
+                            cfg.algo, { v -> vm.setCtrlCfg(algo = v) }, Modifier.fillMaxWidth(),
+                        )
+                        NumStepper("Plyn zapnuto (bang-bang)", cfg.onoffGas.toInt(), "%", 10, 100, 5) { v -> vm.setCtrlCfg(onoffGas = v.toDouble()) }
+                        NumStepper("Plyn vypnuto (bang-bang i strop)", cfg.offGas.toInt(), "%", 0, 90, 5) { v -> vm.setCtrlCfg(offGas = v.toDouble()) }
+                        HystStepper(cfg.hyst) { v -> vm.setCtrlCfg(hyst = v) }
+                        Label("Vypnuto = plyn na nastavenou hodnotu, modul hořáku zůstává zapnutý (výchozí 10 %, nulu až po ověření na pražičce). Hystereze: o kolik musí teplota klesnout pod cíl nebo strop, než se plyn vrátí – platí pro bang-bang i strop. Portenta ukládá nejvýš 1× za 10 s, aplikace případně chvíli počká.")
+                    }
                 }
 
                 Panel(Modifier.fillMaxWidth()) {
@@ -279,5 +318,16 @@ private fun NumStepper(label: String, value: Int, unit: String, min: Int, max: I
         SecondaryButton("−$step", { onChange((value - step).coerceIn(min, max)) }, height = 36.dp)
         Text("$value $unit", fontFamily = Mono, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.width(64.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         SecondaryButton("+$step", { onChange((value + step).coerceIn(min, max)) }, height = 36.dp)
+    }
+}
+
+/** Hystereze po 0,5 °C (0,5–20 °C). */
+@Composable
+private fun HystStepper(value: Double, onChange: (Double) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Hystereze", fontSize = 13.sp, modifier = Modifier.weight(1f))
+        SecondaryButton("−0,5", { onChange((value - 0.5).coerceIn(0.5, 20.0)) }, height = 36.dp)
+        Text(String.format(java.util.Locale("cs"), "%.1f °C", value), fontFamily = Mono, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.width(72.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        SecondaryButton("+0,5", { onChange((value + 0.5).coerceIn(0.5, 20.0)) }, height = 36.dp)
     }
 }

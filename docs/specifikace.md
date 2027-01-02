@@ -263,11 +263,11 @@ Aplikace v `hello` posílá `"variant":"release"` nebo `"variant":"test"` (API b
 
 ## 8b. Verze 0.3 – nastavená teplota, měkký strop, bang-bang, varianty (schváleno obsluhou 2. 1. 2027)
 
-Části s Portentou čekají na API 15.7 (chat firmwaru).
+Rozhraní: API 1.18–1.19, bod 8.4a (funkce `onoff` a `ceiling`). Bez těchto funkcí ve firmwaru aplikace volby skryje nebo zakáže.
 
 - **Nastavená teplota vedle aktuální** (panel hodnot, u velkého čísla teploty zrna): v automatu cíl, v ručním režimu měkký strop. Bez hodnoty „–“; klepnutí nastaví aktuální teplotu zrna (zaokrouhlenou) a otevře okno (−/+, zrušit = „–“).
-- **Měkký strop v ručním režimu** (Zapálit ručně i ruční pražení): při dosažení Portenta stáhne plynový ventil na 0 (modul hořáku zůstává zapnutý – hořák na minimu), pod „strop − hystereze“ vrátí plyn z táhla. Hlídá Portenta (`ceiling_set`). Při vsypání aplikace strop zruší na „–“.
-- **Řízení automatu: PID / bang-bang** (Nastavení): bang-bang = pod „cíl − hystereze“ plyn „Plyn bang-bang“, při cíli ventil 0 (modul zapnutý). Plyn, hystereze a volba algoritmu se ukládají do Portenty (`ctrl_cfg_set save:true`), platí i bez tabletu. **Jedna hystereze** (°C) pro bang-bang i strop.
+- **Měkký strop v ručním režimu** (Zapálit ručně i ruční pražení): při dosažení Portenta stáhne plyn na „Plyn vypnuto“ (modul hořáku zůstává zapnutý), pod „strop − hystereze“ vrátí plyn z táhla; u nastavené teploty se pak ukáže „strop · plyn stažen“. Pohyb táhla během stažení se jen uloží. Hlídá Portenta (`ceiling_set`). Při vsypání aplikace strop zruší na „–“.
+- **Řízení automatu: PID / bang-bang** (Nastavení → Řízení teploty): bang-bang = pod „cíl − hystereze“ plyn „Plyn zapnuto“, při cíli „Plyn vypnuto“ (modul zapnutý; výchozí 10 %, nulu až po ověření na pražičce). Volba, oba plyny a hystereze se ukládají do Portenty (`ctrl_cfg_set save:true`) a platí i bez tabletu; aplikace je po připojení načte (`ctrl_cfg_get`). Změny se slučují a Portenta ukládá nejvýš 1× za 10 s – při `busy` aplikace počká a pošle poslední hodnoty znovu. **Jedna hystereze** (0,5–20 °C po 0,5) pro bang-bang i strop. Předehřev se řídí zvoleným algoritmem.
 - **Dialog Zapálit:** Ručně (strop nebo „–“) / Automat (cíl). Bez záznamu (standby).
 - **Přepínání variant** (Nastavení → „Varianta aplikace“): Provozní (větev `main`, stabilní vydání `vX.Y.Z`) / Testovací (větev `test`, `vX.Y.Z-test.N`). Jsou to **dvě samostatné aplikace** (`cz.prazicka` a `cz.prazicka.test`) vedle sebe, každá s vlastními daty. Přepnutí stáhne poslední vydání zvolené větve a nabídne instalaci, pak otevření druhé aplikace; data jde přenést zálohou (token se zadává znovu). Když vydání zvolené větve neexistuje (provozní zatím žádné), aplikace to oznámí a nic nemění.
 

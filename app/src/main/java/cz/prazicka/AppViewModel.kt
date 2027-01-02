@@ -31,7 +31,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.File
 
@@ -53,6 +56,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val eventLog = client.eventLog
     val traffic = client.traffic
     val pid = client.pid
+    /** Konfigurace řízení uložená v Portentě (bang-bang, API 8.4a). */
+    val ctrlCfg = client.ctrlCfg
     val diag = client.diag
     val portentaRecipe = client.portentaRecipe
     val autotuneResult = client.autotuneResult
@@ -99,6 +104,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Firmware umí vypnout plyn během pražení (API 15.2, cap `gas_off`). */
     val canGasOff: Boolean get() = client.hello?.has("gas_off") == true
+    /** Firmware umí bang-bang a měkký strop (API 8.4a). */
+    val canOnOff: Boolean get() = client.hello?.has("onoff") == true
+    val canCeiling: Boolean get() = client.hello?.has("ceiling") == true
     /** Firmware umí PID (předehřev automatem). */
     val hasPid: Boolean get() = client.hello?.has("pid") == true
 
@@ -169,6 +177,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val target = r1(sp.coerceIn(50.0, 260.0))
         val hold = preheatMin.coerceIn(0, 60)
         c.settings.update { it.copy(lastManualSp = target, lastManualPreheatMin = hold) }
+        lastTarget = target
         val hasPid = client.hello?.has("pid") == true
         if (!hasPid) toast("Firmware zatím neumí PID – pražení začne s ručním plynem")
         val st = status.value
@@ -221,17 +230,78 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Zapálit hořák bez pražení (standby, API 15.5): buben a odtah podle Nastavení, `heat_start` bez cíle
      * (plyn ručně), bez záznamu, bez předehřevu. Pražení se pak spustí za hoření.
      */
-    fun igniteOnly() = viewModelScope.launch {
+    fun igniteOnly(auto: Boolean = false, temp: Double? = null) = viewModelScope.launch {
+        // ručně: strop (nebo bez stropu) nastavit předem – v READY platí od zapálení (API 8.4a)
+        if (!auto && canCeiling) {
+            val a = client.command("ceiling_set") { if (temp == null) put("bt", JsonNull) else put("bt", r1(temp.coerceIn(50.0, 260.0))) }
+            if (!a.ok) toast("Strop: ${Texts.err(a.err, a.msg)}")
+        }
+        val sp = if (auto && hasPid && temp != null) r1(temp.coerceIn(50.0, 260.0)) else null
+        if (auto && sp != null) c.settings.update { it.copy(lastManualSp = sp) }
         c.recorder.nextManualChoice = false
         spinUpForIgnition()
-        val r = client.command("heat_start")
+        val r = client.command("heat_start") { if (sp != null) put("sp", sp) }
         if (!r.ok) { c.recorder.nextManualChoice = null; toast(Texts.err(r.err, r.msg)) }
-        else toast("Zapaluji – plyn pak řídíš táhlem, pražení spustíš tlačítkem Spustit pražení")
+        else toast(
+            if (sp != null) "Zapaluji – automat pak drží ${fmt0(sp)} °C, pražení spustíš tlačítkem Spustit pražení"
+            else "Zapaluji – plyn pak řídíš táhlem, pražení spustíš tlačítkem Spustit pražení"
+        )
+    }
+
+    /** Nastavená teplota vedle aktuální: v automatu cíl (`sp_set`), v ručním režimu měkký strop (`ceiling_set`). */
+    /** Poslední cíl automatu nastavený obsluhou (pro návrat na automat během předehřevu). */
+    private var lastTarget: Double? = null
+
+    fun setTarget(bt: Double) = viewModelScope.launch {
+        lastTarget = r1(bt.coerceIn(50.0, 260.0))
+        val r = client.command("sp_set") { put("bt", r1(bt.coerceIn(50.0, 260.0))) }
+        if (!r.ok) toast(Texts.err(r.err, r.msg))
+    }
+
+    fun setCeiling(bt: Double?) = viewModelScope.launch {
+        if (!canCeiling) { toast("Firmware zatím neumí měkký strop"); return@launch }
+        val r = client.command("ceiling_set") { if (bt == null) put("bt", JsonNull) else put("bt", r1(bt.coerceIn(50.0, 260.0))) }
+        if (!r.ok) toast(Texts.err(r.err, r.msg))
+    }
+
+    private var cfgJob: kotlinx.coroutines.Job? = null
+    private var cfgPending: JsonObject? = null
+
+    /**
+     * Konfigurace řízení do Portenty s uložením do flash (API 8.4a). Změny z tlačítek se slučují (0,8 s)
+     * a Portenta ukládá nejvýš 1× za 10 s – při `busy` aplikace počká a pošle poslední hodnoty znovu.
+     */
+    fun setCtrlCfg(algo: String? = null, onoffGas: Double? = null, offGas: Double? = null, hyst: Double? = null) {
+        if (!canOnOff) { toast("Firmware zatím neumí bang-bang"); return }
+        val cur = ctrlCfg.value ?: return
+        val merged = cur.copy(
+            algo = algo ?: cur.algo,
+            onoffGas = onoffGas ?: cur.onoffGas,
+            offGas = offGas ?: cur.offGas,
+            hyst = hyst ?: cur.hyst,
+            saved = false,
+        )
+        if (merged.offGas >= merged.onoffGas) { toast("Plyn vypnuto musí být menší než plyn zapnuto"); return }
+        client.ctrlCfg.value = merged // hned ukázat, Portenta potvrdí zprávou ctrl_cfg
+        cfgPending = buildJsonObject {
+            put("algo", merged.algo); put("onoff_gas", merged.onoffGas); put("off_gas", merged.offGas); put("hyst", merged.hyst); put("save", true)
+        }
+        cfgJob?.cancel()
+        cfgJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(800)
+            repeat(3) {
+                val body = cfgPending ?: return@launch
+                val r = client.command("ctrl_cfg_set") { body.forEach { (k, v) -> put(k, v) } }
+                if (r.ok) { cfgPending = null; client.query("ctrl_cfg_get"); return@launch }
+                if (r.err != "busy") { toast(Texts.err(r.err, r.msg)); client.query("ctrl_cfg_get"); return@launch }
+                kotlinx.coroutines.delay(10_500)
+            }
+        }
     }
 
     /** Návrat z ručního plynu na automat během předehřevu (před vsypáním): cíl předehřevu a `mode_set pid`. */
     fun backToAuto() = viewModelScope.launch {
-        val target = c.preheat.ui.value?.target ?: settings.value.lastManualSp
+        val target = lastTarget ?: c.preheat.ui.value?.target ?: settings.value.lastManualSp
         val a = client.command("sp_set") { put("bt", r1(target)) }
         val b = if (a.ok) client.command("mode_set") { put("mode", "pid") } else a
         toast(if (b.ok) "Předehřev zase řídí automat (${fmt0(target)} °C)" else Texts.err(b.err, b.msg))
@@ -295,6 +365,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Vsypání = konec předehřevu: od teď vše ručně, aplikace převezme plyn jedním `gas_set`. */
     private fun takeOverGas() {
         val s = status.value ?: return
+        // strop z předehřevu / standby neplatí pro pražení – obsluha si nastaví nový (API 8.4a)
+        if (canCeiling && s.ctrl.ceiling != null) viewModelScope.launch { client.command("ceiling_set") { put("bt", JsonNull) } }
         if (s.ctrl.mode == "manual" && s.state == RoasterState.RUNNING) return
         val v = gasAfterCharge(settings.value, s) ?: return
         viewModelScope.launch {
@@ -452,6 +524,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (!silent && !newer) toast("Aplikace je aktuální")
         } catch (e: Exception) {
             _update.value = _update.value.copy(checking = false, error = e.message ?: "kontrola selhala")
+        }
+    }
+
+    /** Balíček druhé varianty (provozní `cz.prazicka` / testovací `cz.prazicka.test`). */
+    val otherVariantPackage: String get() =
+        if (BuildConfig.IS_TEST) getApplication<Application>().packageName.removeSuffix(".test")
+        else getApplication<Application>().packageName + ".test"
+
+    fun otherVariantInstalled(): Boolean = try {
+        getApplication<Application>().packageManager.getLaunchIntentForPackage(otherVariantPackage) != null
+    } catch (_: Exception) { false }
+
+    fun openOtherVariant() {
+        val ctx = getApplication<Application>()
+        val i = ctx.packageManager.getLaunchIntentForPackage(otherVariantPackage)
+        if (i == null) { toast("Druhá varianta není nainstalovaná"); return }
+        ctx.startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /**
+     * Přepnutí varianty (spec 8b): stáhne poslední vydání druhé větve (provozní = stabilní `vX.Y.Z` z `main`,
+     * testovací = `vX.Y.Z-test.N` z `test`) a nabídne instalaci. Jsou to dvě samostatné aplikace vedle sebe.
+     */
+    fun switchVariant() = viewModelScope.launch {
+        if (heating.value) { toast("Během ohřevu se aplikace nepřepíná"); return@launch }
+        val toTest = !BuildConfig.IS_TEST
+        val name = if (toTest) "testovací" else "provozní"
+        try {
+            _update.value = _update.value.copy(checking = true, error = null)
+            val r = Updater.latest(BuildConfig.GITHUB_REPO, toTest)
+            _update.value = _update.value.copy(checking = false)
+            if (r == null) { toast("Pro $name variantu zatím není žádné vydání"); return@launch }
+            _update.value = _update.value.copy(progress = 0f)
+            val f = Updater.download(getApplication(), r) { p -> _update.value = _update.value.copy(progress = p) }
+            _update.value = _update.value.copy(progress = null)
+            toast("Instaluji $name variantu ${r.tag} – poběží vedle této aplikace")
+            Updater.install(getApplication(), f)
+        } catch (e: Exception) {
+            _update.value = _update.value.copy(checking = false, progress = null, error = e.message ?: "stažení selhalo")
         }
     }
 

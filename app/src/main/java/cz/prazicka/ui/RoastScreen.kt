@@ -337,14 +337,13 @@ private fun LegendItem(color: Color, label: String, h: Dp = 3.dp) {
 private fun ValuesPanel(vm: AppViewModel, s: Status?, modifier: Modifier) {
     Panel(modifier.verticalScroll(rememberScrollState())) {
         Label("ZRNO")
-        // požadovaná teplota malým písmem nad aktuální
-        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("požadovaná", color = C.muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 2.dp))
-            Text(if (s?.ctrl?.sp == null) "—" else "${fmt1(s?.ctrl?.sp)} °C", fontFamily = Mono, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = C.sp)
-        }
-        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(fmt1(s?.temps?.bt), fontFamily = Mono, fontSize = 46.sp, fontWeight = FontWeight.SemiBold, color = C.bt, maxLines = 1)
-            Text("°C", color = C.muted, fontSize = 18.sp, modifier = Modifier.padding(bottom = 10.dp))
+        // aktuální teplota a vedle ní nastavená: v automatu cíl, v ručním režimu měkký strop (API 8.4a)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.weight(1f)) {
+                Text(fmt1(s?.temps?.bt), fontFamily = Mono, fontSize = 46.sp, fontWeight = FontWeight.SemiBold, color = C.bt, maxLines = 1)
+                Text("°C", color = C.muted, fontSize = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 4.dp))
+            }
+            SetTempBox(vm, s)
         }
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(C.surface2).padding(horizontal = 12.dp, vertical = 8.dp),
@@ -373,6 +372,128 @@ private fun ValuesPanel(vm: AppViewModel, s: Status?, modifier: Modifier) {
         }
         // API 8.2: při vypnutém plynu reignite nejde – plyn se zapne táhlem
         SecondaryButton("Znovu zapálit", { vm.reignite() }, Modifier.fillMaxWidth(), enabled = s?.state == RoasterState.RUNNING && s.burner.power, height = 40.dp)
+    }
+}
+
+/**
+ * Nastavená teplota vedle aktuální. Automat (režim `pid`/`recipe`) = cíl, jinak měkký strop.
+ * „–“ = bez stropu; klepnutí převezme aktuální teplotu zrna a otevře okno pro změnu.
+ */
+@Composable
+private fun SetTempBox(vm: AppViewModel, s: Status?) {
+    var dialog by remember { mutableStateOf(false) }
+    val auto = s != null && s.state.heating && s.ctrl.mode != "manual"
+    val value = if (auto) s?.ctrl?.sp else s?.ctrl?.ceiling
+    val hold = !auto && s?.ctrl?.ceilingHold == true
+    val available = if (auto) vm.hasPid && s?.ctrl?.mode == "pid" else vm.canCeiling
+    Column(
+        Modifier.clip(RoundedCornerShape(10.dp)).background(if (hold) C.warnBg else C.surface2)
+            .border(1.dp, if (hold) C.warn else C.line, RoundedCornerShape(10.dp))
+            .clickable(enabled = s != null) { if (available) dialog = true else vm.toast(if (auto) "Cíl receptury se nemění" else "Firmware zatím neumí měkký strop") }
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.End,
+    ) {
+        Text(
+            when { auto -> "cíl"; hold -> "strop · plyn stažen"; else -> "strop" },
+            color = if (hold) C.warnText else C.muted, fontSize = 11.sp, maxLines = 1,
+        )
+        Text(
+            if (value == null) "–" else "${fmt0(value)} °C",
+            fontFamily = Mono, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+            color = if (!available) C.disabled else if (auto) C.sp else C.text,
+        )
+    }
+    if (dialog) {
+        val start = value ?: s?.temps?.bt ?: 200.0
+        SetTempDialog(
+            title = if (auto) "Cíl automatu" else "Měkký strop",
+            hint = if (auto) "Teplotu zrna drží automat (PID nebo bang-bang podle Nastavení)."
+            else "Po dosažení stropu Portenta stáhne plyn, pod strop − hystereze ho vrátí.",
+            initial = Math.round(start).toDouble().coerceIn(50.0, 260.0),
+            allowClear = !auto,
+            onSet = { v -> if (auto) vm.setTarget(v) else vm.setCeiling(v); dialog = false },
+            onClear = { vm.setCeiling(null); dialog = false },
+            onClose = { dialog = false },
+        )
+    }
+}
+
+@Composable
+private fun SetTempDialog(title: String, hint: String, initial: Double, allowClear: Boolean, onSet: (Double) -> Unit, onClear: () -> Unit, onClose: () -> Unit) {
+    var v by remember { mutableDoubleStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = C.surface,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(hint, color = C.muted, fontSize = 13.sp)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SecondaryButton("−5", { v = (v - 5).coerceIn(50.0, 260.0) }, height = 44.dp)
+                    SecondaryButton("−1", { v = (v - 1).coerceIn(50.0, 260.0) }, height = 44.dp)
+                    Text("${fmt0(v)} °C", fontFamily = Mono, fontSize = 30.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
+                    SecondaryButton("+1", { v = (v + 1).coerceIn(50.0, 260.0) }, height = 44.dp)
+                    SecondaryButton("+5", { v = (v + 5).coerceIn(50.0, 260.0) }, height = 44.dp)
+                }
+                if (allowClear) SecondaryButton("Bez stropu (–)", onClear, Modifier.fillMaxWidth(), height = 40.dp)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSet(v) }) { Text("Nastavit", color = C.bt, fontWeight = FontWeight.Bold) } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Zrušit", color = C.muted) } },
+    )
+}
+
+/** Dialog Zapálit (standby): ručně se stropem (nebo bez), nebo automat s cílem. Bez záznamu. */
+@Composable
+private fun IgniteDialog(vm: AppViewModel, lastSp: Double, currentBt: Double?, onClose: () -> Unit) {
+    var auto by remember { mutableStateOf(false) }
+    var ceilingOn by remember { mutableStateOf(false) }
+    var ceiling by remember { mutableDoubleStateOf(Math.round(currentBt ?: 200.0).toDouble().coerceIn(50.0, 260.0)) }
+    var target by remember { mutableDoubleStateOf(lastSp) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = C.surface,
+        title = { Text("Zapálit – bez pražení") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Segmented(
+                    listOf("manual" to "Ručně", "auto" to "Automat"),
+                    if (auto) "auto" else "manual",
+                    { auto = it == "auto" && vm.hasPid; if (it == "auto" && !vm.hasPid) vm.toast("Firmware zatím neumí automat (PID)") },
+                    Modifier.fillMaxWidth(),
+                )
+                if (auto) {
+                    Text("Automat drží cíl (PID nebo bang-bang podle Nastavení).", color = C.muted, fontSize = 13.sp)
+                    TempRow("Cíl", target) { target = it }
+                } else {
+                    Text("Plyn řídíš táhlem. Měkký strop po dosažení stáhne plyn.", color = C.muted, fontSize = 13.sp)
+                    if (vm.canCeiling) {
+                        Segmented(listOf("off" to "Bez stropu (–)", "on" to "Se stropem"), if (ceilingOn) "on" else "off", { ceilingOn = it == "on" }, Modifier.fillMaxWidth())
+                        if (ceilingOn) TempRow("Strop", ceiling) { ceiling = it }
+                    } else {
+                        Text("Firmware zatím neumí měkký strop.", color = C.muted, fontSize = 12.sp)
+                    }
+                }
+                Text("Buben a odtah se rozjedou na rychlosti z Nastavení. Nic se nezaznamenává.", color = C.muted, fontSize = 12.sp)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                vm.igniteOnly(auto, if (auto) target else if (ceilingOn && vm.canCeiling) ceiling else null)
+                onClose()
+            }) { Text("Zapálit", color = C.bt, fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Zrušit", color = C.muted) } },
+    )
+}
+
+@Composable
+private fun TempRow(label: String, value: Double, onChange: (Double) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, fontSize = 14.sp, modifier = Modifier.width(48.dp))
+        SecondaryButton("−5", { onChange((value - 5).coerceIn(50.0, 260.0)) }, height = 40.dp)
+        Text("${fmt0(value)} °C", fontFamily = Mono, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
+        SecondaryButton("+5", { onChange((value + 5).coerceIn(50.0, 260.0)) }, height = 40.dp)
     }
 }
 
@@ -600,6 +721,8 @@ private fun EventsCard(
 ) {
     var confirmDrop by remember { mutableStateOf(false) }
     var noteOpen by remember { mutableStateOf(false) }
+    var igniteOpen by remember { mutableStateOf(false) }
+    if (igniteOpen) IgniteDialog(vm, vm.settings.value.lastManualSp, s?.temps?.bt) { igniteOpen = false }
     val roast = s?.roast
     val idle = s == null || !s.state.heating
     // hořák zapálený bez pražení (standby)
@@ -638,7 +761,7 @@ private fun EventsCard(
                 val ready = s?.state == RoasterState.READY
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     BigAction("Spustit pražení", "předehřev drží automat, od vsypání ručně", C.bt, C.bg, ready, Modifier.weight(1f), onManualStart)
-                    BigAction("Zapálit", "jen hořák, bez pražení", C.surface3, C.text, ready, Modifier.weight(0.7f)) { vm.igniteOnly() }
+                    BigAction("Zapálit", "jen hořák, ručně nebo automat", C.surface3, C.text, ready, Modifier.weight(0.7f)) { igniteOpen = true }
                     if (cz.prazicka.Features.RECIPE_START) {
                         val loaded = roast?.phase == "loaded" && portentaRecipe != null
                         BigAction(

@@ -1,6 +1,7 @@
 package cz.prazicka.net
 
 import cz.prazicka.protocol.AutotuneResult
+import cz.prazicka.protocol.CtrlCfg
 import cz.prazicka.protocol.Event
 import cz.prazicka.protocol.HelloAck
 import cz.prazicka.protocol.PidValues
@@ -86,6 +87,8 @@ class PortentaClient(
     val traffic: StateFlow<List<TrafficLine>> = _traffic.asStateFlow()
 
     val pid = MutableStateFlow<PidValues?>(null)
+    /** Konfigurace řízení z Portenty (bang-bang, API 8.4a); null = firmware ji nehlásí. */
+    val ctrlCfg = MutableStateFlow<CtrlCfg?>(null)
     val diag = MutableStateFlow<JsonObject?>(null)
     val portentaRecipe = MutableStateFlow<JsonObject?>(null)
 
@@ -276,6 +279,7 @@ class PortentaClient(
         lastBootId = h.bootId
         if (h.has("event_log")) command("event_log") { put("since", lastSeq) }
         if (h.has("pid")) query("pid_get")
+        if (h.has("onoff")) query("ctrl_cfg_get") else ctrlCfg.value = null
         if (h.has("recipe")) query("recipe_get")
         query("get_diag")
     }
@@ -314,6 +318,10 @@ class PortentaClient(
                 pid.value = PidValues.parse(o)
                 o.int("id")?.let { pendingData.remove(it)?.complete(o) }
             }
+            "ctrl_cfg" -> {
+                ctrlCfg.value = CtrlCfg.parse(o)
+                o.int("id")?.let { pendingData.remove(it)?.complete(o) }
+            }
             "diag" -> {
                 diag.value = o
                 o.int("id")?.let { pendingData.remove(it)?.complete(o) }
@@ -341,6 +349,7 @@ class PortentaClient(
         _events.tryEmit(e)
         // PID konstanty změněné z Portenty (např. po ladění) – aktualizovat
         if (e.code == "pid") scope.launch { query("pid_get") }
+        if (e.code == "ctrl_cfg") scope.launch { query("ctrl_cfg_get") }
         if (e.code == "roast" && (e.roastEvent == "loaded")) scope.launch { query("recipe_get") }
     }
 

@@ -41,7 +41,7 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
         const val FW = "sim-1.0"
         const val PROTO = 1
         /** `gas_off` = návrh API 15.2 (vypnutí plynu během pražení) – simulátor ho umí, aby šel vyzkoušet. */
-        val CAPS = listOf("base", "event_log", "pid", "autotune", "recipe", "sim", "gas_off", "cool_link")
+        val CAPS = listOf("base", "event_log", "pid", "autotune", "recipe", "sim", "gas_off", "cool_link", "onoff", "ceiling")
         const val HZ_10 = 31.25
         const val HZ_100 = 62.5
         const val RAMP_HZ_S = 6.0
@@ -202,6 +202,22 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
     private var gasBeforeReignite = 0.0
     /** Zapálení po vypnutí plynu (API 15.2): režim, do kterého se po potvrzení plamene přejde. */
     private var relightMode: String? = null
+    // API 8.4a: konfigurace řízení (bang-bang) a měkký strop
+    private var algo = "pid"
+    private var onoffGas = 80.0
+    private var offGas = 10.0
+    private var hyst = 3.0
+    private var savedAlgo = "pid"
+    private var savedOnoffGas = 80.0
+    private var savedOffGas = 10.0
+    private var savedHyst = 3.0
+    /** Bang-bang: true = zapnuto, false = vypnuto, null = určí se podle teploty. */
+    private var onState: Boolean? = null
+    private var ceiling: Double? = null
+    private var ceilingHold = false
+    /** Poslední ruční plyn (vrátí se po uvolnění stropu). */
+    private var manualGas = 0.0
+
     /** Jak dlouho je frekvence bubnu pod mezí (s) – API 10.2, kód 15. */
     private var drumStuckS = 0.0
     private var lastDrumCmd = 0.0
@@ -384,6 +400,7 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
 
     private fun burnerOff() {
         power = false; ignition = false; gas = 0.0; burning = false
+        ceilingHold = false
         if (flame == 1) flame = 0
         interlock = 0
         reigniting = false
@@ -808,7 +825,8 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
             return
         }
         when (mode) {
-            "pid" -> pidStep(sp, b!!, dt)
+            "manual" -> ceilingStep(b)
+            "pid" -> if (algo == "onoff") onoffStep(sp, b!!) else pidStep(sp, b!!, dt)
             "recipe" -> {
                 val r = recipe
                 if (phase == "roast" && r != null && (roastT() ?: 0.0) < (r.lng("pid_delay_s") ?: 0L)) {
@@ -821,6 +839,86 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
                 }
             }
         }
+    }
+
+    /** API 8.4a: bang-bang – při cíli plyn off_gas, pod cílem − hystereze onoff_gas, mezi tím beze změny. */
+    private fun onoffStep(target: Double, b: Double) {
+        val on = when {
+            b >= target -> false
+            b <= target - hyst -> true
+            else -> onState ?: (b < target)
+        }
+        onState = on
+        gas = r1(if (on) onoffGas else offGas)
+    }
+
+    /** API 8.4a: měkký strop v ručním režimu (jen za hoření, mimo zapalování). */
+    private fun ceilingStep(b: Double?) {
+        if (!power) return
+        val c = ceiling
+        if (c == null) { if (ceilingHold) releaseCeiling(); return }
+        if (b == null) return // neplatná teplota: stažený plyn zůstane stažený
+        if (!ceilingHold && b >= c) {
+            ceilingHold = true
+            manualGas = gas
+            gas = r1(offGas)
+            event("info", "ceiling", "strop dosazen – plyn stazen") { put("bt", c); put("hold", true) }
+            dirty = true
+        } else if (ceilingHold && b <= c - hyst) {
+            releaseCeiling()
+        }
+    }
+
+    private fun releaseCeiling() {
+        ceilingHold = false
+        if (power) gas = r1(manualGas)
+        event("info", "ceiling", "strop uvolnen – plyn vracen") { put("bt", ceiling?.let { JsonPrimitive(it) } ?: JsonNull); put("hold", false) }
+        dirty = true
+    }
+
+    private fun ctrlCfgMsg(id: Long) = buildJsonObject {
+        put("t", "ctrl_cfg"); put("id", id)
+        put("algo", algo); put("onoff_gas", onoffGas); put("off_gas", offGas); put("hyst", hyst); put("saved", cfgSaved())
+    }
+
+    private fun cfgSaved() = algo == savedAlgo && onoffGas == savedOnoffGas && offGas == savedOffGas && hyst == savedHyst
+
+    private fun cmdCtrlCfgSet(o: JsonObject) {
+        if (at != null) throw CmdError("busy", "probiha ladeni")
+        val a = o.str("algo")
+        if (a != null && a !in setOf("pid", "onoff")) throw CmdError("out_of_range", "algo pid nebo onoff", "algo")
+        val on = num(o, "onoff_gas", 10.0, 100.0, required = false) ?: onoffGas
+        val off = num(o, "off_gas", 0.0, 90.0, required = false) ?: offGas
+        val h = num(o, "hyst", 0.5, 20.0, required = false) ?: hyst
+        if (off >= on) throw CmdError("out_of_range", "off_gas musi byt mensi nez onoff_gas", "off_gas")
+        val save = boolParam(o, "save", false) ?: false
+        if (save && simMs - lastSaveMs < 10_000) throw CmdError("busy", "ulozeni nejvys 1x za 10 s")
+        val oldAlgo = algo
+        algo = a ?: algo; onoffGas = r1(on); offGas = r1(off); hyst = r1(h)
+        if (save) {
+            savedAlgo = algo; savedOnoffGas = onoffGas; savedOffGas = offGas; savedHyst = hyst
+            savedKp = kp; savedKi = ki; savedKd = kd
+            lastSaveMs = simMs
+        }
+        if (algo != oldAlgo && mode == "pid") { onState = null; if (algo == "pid") bumpless(sp) }
+        if (ceilingHold && power) gas = r1(offGas)
+        event("info", "ctrl_cfg", "rizeni $algo zap $onoffGas vyp $offGas hyst $hyst${if (save) " ulozeno" else ""}") {
+            put("algo", algo); put("onoff_gas", onoffGas); put("off_gas", offGas); put("hyst", hyst); put("saved", cfgSaved())
+        }
+        dirty = true
+    }
+
+    private fun cmdCeilingSet(o: JsonObject) {
+        if (!o.containsKey("bt")) throw CmdError("missing", "chybi bt", "bt")
+        val v = num(o, "bt", 50.0, 260.0, required = false)
+        ceiling = v?.let { r1(it) }
+        event("info", "ceiling", if (v == null) "strop zrusen" else "strop ${r1(v)}") { put("bt", v?.let { JsonPrimitive(r1(it)) } ?: JsonNull); put("hold", ceilingHold) }
+        if (v == null && ceilingHold) releaseCeiling()
+        else if (ceilingHold && v != null) {
+            val b = reading(0)
+            if (b != null && b <= v - hyst) releaseCeiling()
+        }
+        dirty = true
     }
 
     private fun recipeTargetNoDelay(): Double? {
@@ -1049,6 +1147,9 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
             "mode_set" -> { cmdModeSet(o); null to null }
             "sp_set" -> { cmdSpSet(o); null to null }
             "pid_get" -> null to pidMsg(id)
+            "ctrl_cfg_get" -> null to ctrlCfgMsg(id)
+            "ctrl_cfg_set" -> { cmdCtrlCfgSet(o); null to null }
+            "ceiling_set" -> { cmdCeilingSet(o); null to null }
             "pid_set" -> { cmdPidSet(o); null to null }
             "autotune_start" -> { cmdAutotuneStart(o); null to null }
             "autotune_abort" -> { requireState(at != null, "ladeni neprobiha"); abortAutotune("preruseno obsluhou"); null to null }
@@ -1196,7 +1297,9 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
             return
         }
         if (!power) { relight(r1(pct), "manual"); if (recipeRunning()) overrideGas = true; return }
-        gas = r1(pct)
+        manualGas = r1(pct)
+        // API 8.4a: během stažení stropem se jen uloží nová ruční hodnota
+        if (!(ceilingHold && mode == "manual")) gas = r1(pct)
         if (mode != "manual") {
             mode = "manual"
             event("info", "mode", "rucni rezim (zasah obsluhy)") { put("mode", "manual"); put("reason", "override") }
@@ -1259,8 +1362,8 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
         mode = m
         when (m) {
             "manual" -> if (recipeRunning()) overrideGas = true
-            "pid" -> { bumpless(sp); if (recipeRunning()) overrideGas = true }
-            "recipe" -> { overrideGas = false; bumpless(recipeTarget() ?: sp) }
+            "pid" -> { ceilingHold = false; onState = null; bumpless(sp); if (recipeRunning()) overrideGas = true }
+            "recipe" -> { ceilingHold = false; overrideGas = false; bumpless(recipeTarget() ?: sp) }
         }
         event("info", "mode", "rezim: $m") { put("mode", m); put("reason", "user") }
         dirty = true
@@ -1441,6 +1544,7 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
             )
         }
         putJsonObject("pid") { put("kp", kp); put("ki", ki); put("kd", kd); put("saved", kp == savedKp && ki == savedKi && kd == savedKd) }
+        putJsonObject("ctrl_cfg") { put("algo", algo); put("onoff_gas", onoffGas); put("off_gas", offGas); put("hyst", hyst); put("saved", cfgSaved()) }
         putJsonObject("config") {
             putJsonArray("vfd_default_pct") { VFD_DEFAULT.forEach { add(it.toInt()) } }
             putJsonArray("vfd_preflight_pct") { VFD_PREFLIGHT.forEach { add(it.toInt()) } }
@@ -1500,6 +1604,10 @@ class PortentaSimulator(seed: Long = System.nanoTime()) {
             val s = currentSp()
             if (s == null) put("sp", JsonNull) else put("sp", r1(s))
             if (power && flame == 1) put("out", r1(gas)) else put("out", JsonNull)
+            put("algo", algo); put("hyst", hyst)
+            val c = ceiling
+            if (c == null) put("ceiling", JsonNull) else put("ceiling", c)
+            put("ceiling_hold", ceilingHold)
             val a = at
             if (a == null) put("autotune", JsonNull) else putJsonObject("autotune") {
                 put("phase", a.phase); put("cycle", a.cycle); put("of", a.cycles); put("elapsed_s", r1((simMs - a.startMs) / 1000.0))

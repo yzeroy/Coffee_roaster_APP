@@ -9,6 +9,7 @@ import cz.prazicka.protocol.parseObject
 import cz.prazicka.protocol.str
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -438,5 +439,67 @@ class PortentaSimulatorTest {
         val s = h.status()
         assertEquals(RoasterState.RUNNING, s.state)
         assertFalse(s.burner.power)
+    }
+
+    @Test
+    fun bangBangDrziCilMeziOffAOn() {
+        val h = booted()
+        val ack = h.send("ctrl_cfg_set") { put("algo", "onoff"); put("onoff_gas", 80); put("off_gas", 10); put("hyst", 3); put("save", true) }
+        assertTrue(ack.bool("ok") == true)
+        assertEquals("busy", h.send("ctrl_cfg_set") { put("hyst", 4); put("save", true) }.str("err"))
+        assertEquals("out_of_range", h.send("ctrl_cfg_set") { put("off_gas", 90) }.str("err"))
+        h.send("heat_start") { put("sp", 180.0) }
+        assertTrue(h.runUntil(60.0) { it.state == RoasterState.RUNNING && it.ctrl.mode == "pid" })
+        assertEquals("onoff", h.status().ctrl.algo)
+        // pod cílem zapnuto
+        h.run(3.0)
+        assertEquals(80.0, h.status().burner.gas ?: 0.0, 0.01)
+        assertTrue("má dosáhnout cíle", h.runUntil(1500.0) { (it.temps.bt ?: 0.0) >= 180.0 })
+        h.run(2.0)
+        val gases = HashSet<Double>()
+        repeat(600) { h.run(1.0); gases += h.status().burner.gas ?: -1.0 }
+        assertEquals("plyn jen zapnuto / vypnuto", setOf(10.0, 80.0), gases)
+        assertTrue(h.status().burner.power)
+    }
+
+    @Test
+    fun mekkyStropStahnePlynAVrati() {
+        val h = booted()
+        assertEquals("missing", h.send("ceiling_set").str("err"))
+        assertTrue(h.send("ceiling_set") { put("bt", 120.0) }.bool("ok") == true)
+        h.send("heat_start")
+        assertTrue(h.runUntil(60.0) { it.state == RoasterState.RUNNING })
+        h.send("gas_set") { put("pct", 100) }
+        assertTrue("strop se má dosáhnout", h.runUntil(900.0) { it.ctrl.ceilingHold })
+        assertEquals(10.0, h.status().burner.gas ?: 0.0, 0.01)
+        assertEquals(120.0, h.status().ctrl.ceiling ?: 0.0, 0.01)
+        assertTrue(h.events("ceiling").isNotEmpty())
+        // během stažení se ruční plyn jen uloží
+        h.send("gas_set") { put("pct", 60) }
+        h.run(1.0)
+        assertEquals(10.0, h.status().burner.gas ?: 0.0, 0.01)
+        // zrušení stropu vrátí ruční plyn
+        h.send("ceiling_set") { put("bt", JsonNull) }
+        h.run(1.0)
+        assertFalse(h.status().ctrl.ceilingHold)
+        assertEquals(60.0, h.status().burner.gas ?: 0.0, 0.01)
+        assertEquals(null, h.status().ctrl.ceiling)
+    }
+
+    @Test
+    fun stropSeUvolniPodHysterezi() {
+        val h = booted()
+        h.send("ctrl_cfg_set") { put("hyst", 2) }
+        h.send("ceiling_set") { put("bt", 110.0) }
+        h.send("heat_start")
+        assertTrue(h.runUntil(60.0) { it.state == RoasterState.RUNNING })
+        h.send("gas_set") { put("pct", 90) }
+        assertTrue(h.runUntil(900.0) { it.ctrl.ceilingHold })
+        // zvýšit strop nad aktuální teplotu + hysterezi → uvolnění
+        val bt = h.status().temps.bt ?: 110.0
+        h.send("ceiling_set") { put("bt", bt + 10) }
+        h.run(1.0)
+        assertFalse(h.status().ctrl.ceilingHold)
+        assertEquals(90.0, h.status().burner.gas ?: 0.0, 0.01)
     }
 }

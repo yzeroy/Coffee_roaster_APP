@@ -41,7 +41,17 @@ data class Fault(val code: Int, val vfd: Int?, val ms: Long?, val msg: String?)
 
 data class AutotuneProgress(val phase: String, val cycle: Int, val of: Int, val elapsedS: Double?, val phaseLeftS: Double? = null)
 
-data class Ctrl(val mode: String, val sp: Double?, val out: Double?, val autotune: AutotuneProgress?)
+data class Ctrl(
+    val mode: String,
+    val sp: Double?,
+    val out: Double?,
+    val autotune: AutotuneProgress?,
+    /** API 8.4a: algoritmus automatu (`pid` / `onoff`), hystereze, měkký strop v ručním režimu. */
+    val algo: String? = null,
+    val hyst: Double? = null,
+    val ceiling: Double? = null,
+    val ceilingHold: Boolean = false,
+)
 
 data class Roast(
     val run: Int,
@@ -133,6 +143,10 @@ data class Status(
                     autotune = at?.let {
                         AutotuneProgress(it.str("phase") ?: "?", it.int("cycle") ?: 0, it.int("of") ?: 0, it.dbl("elapsed_s"), it.dbl("phase_left_s"))
                     },
+                    algo = ctrl?.str("algo"),
+                    hyst = ctrl?.dbl("hyst"),
+                    ceiling = ctrl?.dbl("ceiling"),
+                    ceilingHold = ctrl?.bool("ceiling_hold") ?: false,
                 ),
                 roast = roast?.let { r ->
                     val ov = r.obj("override")
@@ -222,6 +236,19 @@ data class HelloAck(
             simVfd = o.bool("sim_vfd") ?: false,
             simTemp = o.bool("sim_temp") ?: false,
             caps = o.arr("caps")?.mapNotNull { it.asString() }?.toSet() ?: emptySet(),
+        )
+    }
+}
+
+/** Konfigurace řízení uložená v Portentě (API 8.4a, zpráva `ctrl_cfg`). */
+data class CtrlCfg(val algo: String, val onoffGas: Double, val offGas: Double, val hyst: Double, val saved: Boolean) {
+    companion object {
+        fun parse(o: JsonObject) = CtrlCfg(
+            algo = o.str("algo") ?: "pid",
+            onoffGas = o.dbl("onoff_gas") ?: 80.0,
+            offGas = o.dbl("off_gas") ?: 10.0,
+            hyst = o.dbl("hyst") ?: 3.0,
+            saved = o.bool("saved") ?: false,
         )
     }
 }

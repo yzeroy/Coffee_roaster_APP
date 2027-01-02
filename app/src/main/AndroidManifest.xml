@@ -6,6 +6,12 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- přepínání variant (spec 8b): aplikace musí vidět druhou variantu, aby ji mohla otevřít -->
+    <queries>
+        <package android:name="cz.prazicka" />
+        <package android:name="cz.prazicka.test" />
+    </queries>
+
     <application
         android:name=".PrazickaApp"
         android:allowBackup="false"
