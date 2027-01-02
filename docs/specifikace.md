@@ -261,6 +261,16 @@ Aplikace existuje ve dvou variantách, které se dají nainstalovat vedle sebe:
 
 Aplikace v `hello` posílá `"variant":"release"` nebo `"variant":"test"` (API bod 4.1). Firmware variantu jen zaznamená do logu a `diag`, žádná práva navíc nedává.
 
+## 8b. Verze 0.3 – nastavená teplota, měkký strop, bang-bang, varianty (schváleno obsluhou 2. 1. 2027)
+
+Části s Portentou čekají na API 15.7 (chat firmwaru).
+
+- **Nastavená teplota vedle aktuální** (panel hodnot, u velkého čísla teploty zrna): v automatu cíl, v ručním režimu měkký strop. Bez hodnoty „–“; klepnutí nastaví aktuální teplotu zrna (zaokrouhlenou) a otevře okno (−/+, zrušit = „–“).
+- **Měkký strop v ručním režimu** (Zapálit ručně i ruční pražení): při dosažení Portenta stáhne plynový ventil na 0 (modul hořáku zůstává zapnutý – hořák na minimu), pod „strop − hystereze“ vrátí plyn z táhla. Hlídá Portenta (`ceiling_set`). Při vsypání aplikace strop zruší na „–“.
+- **Řízení automatu: PID / bang-bang** (Nastavení): bang-bang = pod „cíl − hystereze“ plyn „Plyn bang-bang“, při cíli ventil 0 (modul zapnutý). Plyn, hystereze a volba algoritmu se ukládají do Portenty (`ctrl_cfg_set save:true`), platí i bez tabletu. **Jedna hystereze** (°C) pro bang-bang i strop.
+- **Dialog Zapálit:** Ručně (strop nebo „–“) / Automat (cíl). Bez záznamu (standby).
+- **Přepínání variant** (Nastavení → „Varianta aplikace“): Provozní (větev `main`, stabilní vydání `vX.Y.Z`) / Testovací (větev `test`, `vX.Y.Z-test.N`). Jsou to **dvě samostatné aplikace** (`cz.prazicka` a `cz.prazicka.test`) vedle sebe, každá s vlastními daty. Přepnutí stáhne poslední vydání zvolené větve a nabídne instalaci, pak otevření druhé aplikace; data jde přenést zálohou (token se zadává znovu). Když vydání zvolené větve neexistuje (provozní zatím žádné), aplikace to oznámí a nic nemění.
+
 ## 9a. Další verze (připraveno, ve verzi 0.2 skryté)
 
 - Řízení teploty během pražení (PID na cílovou teplotu, „Řídit teplotou“, zobrazení režimu).
